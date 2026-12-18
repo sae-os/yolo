@@ -15,8 +15,10 @@ Prefix a filename beginning with a dash with `./`.
 ## Grammar
 
 ```ebnf
-document = "(" "yolo" format suite+ ")" ;
+document = "(" "yolo" format [inputs] suite+ ")" ;
 format   = "(" "format" "1" ")" ;
+inputs   = "(" "inputs" rule+ ")" ;
+rule     = "(" ("include" | "exclude") string ")" ;
 suite    = "(" "suite" string command ")" ;
 command  = "(" "command" string string* ")" ;
 ```
@@ -72,3 +74,6 @@ Exit 0 indicates success. Exit 1 indicates an absent or inconsistent lock.
 Exit 2 indicates bad arguments or invalid declarations. Exit 3 indicates a
 distribution conflict. Exit 4 covers I/O, unavailable dependencies and
 subprocess failures.
+
+One optional inputs block may appear anywhere after format, including between suites.
+See [local input selection](local.md) for path rules and examples.

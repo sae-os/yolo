@@ -168,13 +168,28 @@ main = do
       changed <- yolo localRun
       True <- get changed "inputs_changed"
       failed <- invoke 1 "yolo" ["run", "--snapshot", "--trust-execution", "--suite", "bad", "--json"] >>= either fail pure . eitherDecodeStrict' . B.pack
-      path <- str failed "snapshot_path"
-      runId <- str failed "id"
-      writeFile (path </> "input") "save"
-      let clean = ["clean", "--snapshot", runId]
+      retainedPath <- str failed "snapshot_path"
+      retainedId <- str failed "id"
+      writeFile (retainedPath </> "input") "save"
+      let clean = ["clean", "--snapshot", retainedId]
       reject 3 clean
-      "save" <- readFile (path </> "input")
+      "save" <- readFile (retainedPath </> "input")
       void (invoke 0 "yolo" (clean ++ ["--force"]))
-      False <- doesDirectoryExist path
+      False <- doesDirectoryExist retainedPath
+      pure ()
+    withCurrentDirectory "parent" $ do
+      writeFile "yolo.sexp" "(yolo (format 1)(suite \"bytes\" (command \"sh\" \"-c\" \"test ! -e .git && test ! -e build && grep -qx working file\")))"
+      writeFile "file" "staged"
+      void (gitCmd ["add", "file"])
+      let previewHash = yolo ["plan", "--local"] >>= flip str "source_sha256"
+      stagedHash <- previewHash
+      writeFile "file" "working\n"
+      workingHash <- previewHash
+      createDirectory "build"
+      writeFile "build/output" "ignored"
+      ignoredHash <- previewHash
+      unless (stagedHash /= workingHash && workingHash == ignoredHash) (fail "working inputs")
+      void (yolo ["run", "--snapshot", "--trust-execution"])
+      "staged" <- gitCmd ["show", ":file"]
       pure ()
     putStrLn "Offline lifecycle passed"

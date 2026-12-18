@@ -4,6 +4,8 @@ YOLO plans integration changes across repositories, prepares independent
 checkouts through MESS and runs trusted local test suites. See
 [workspace preparation](docs/workspaces.md) and [running suites](docs/running.md).
 
+**Breaking change** — `yolo run --trust-execution` now executes in your current source tree. Preview with `yolo plan --local`, use `--snapshot` for a private copy, or use `--fresh` for named integration changes. See [local execution](docs/local.md).
+
 ## Try it
 
 ```sh
@@ -31,7 +33,7 @@ review the commands and selected code before running them with your host permiss
 ```sh
 yolo plan getrandom --strict
 yolo list
-yolo run getrandom --suite boot --trust-execution
+yolo run --fresh getrandom --suite boot --trust-execution
 yolo runs
 ```
 
