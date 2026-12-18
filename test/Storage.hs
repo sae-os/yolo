@@ -6,6 +6,9 @@ import System.Directory
 import System.Exit
 import System.FilePath
 import System.Posix.Files
+import qualified Yolo.Fingerprint as F
+import qualified Yolo.Local as Local
+import qualified Yolo.Snapshot as Snapshot
 import Yolo.Storage
 import qualified Yolo.Workspace as W
 
@@ -22,6 +25,13 @@ tests = do
       b = base </> "b"
   bracket_ (createDirectory base) (removePathForcibly base) $ do
     createDirectory a
+    writeFile (base </> "yolo.sexp") "(yolo (format 1)(suite \"root\" (command \"true\")))"
+    withCurrentDirectory a $ do
+      src <- Local.discover Nothing
+      unless (Local.rootPath src == base && Local.mode src == Local.Plain) (fail "parent discovery")
+      writeFile "yolo.sexp" "(yolo (format 1)(suite \"child\" (command \"true\")))"
+      child <- Local.discover Nothing
+      unless (Local.rootPath child == a) (fail "nearest config")
     createDirectory b
     Left (ExitFailure 3) <- try (publish a b)
     removeDirectory b
@@ -38,3 +48,28 @@ tests = do
     withLock False (base </> "lock") $ \check -> do
       Left (ExitFailure 5) <- try (withLock False (base </> "lock") id)
       check
+    let cfg = base </> "yolo.sexp"
+        measure = Local.discover (Just cfg) >>= flip (F.observe False) False
+    Nothing <- F.fingerprint <$> measure
+    writeFile cfg "(yolo (format 1)(inputs (include \"code\")(exclude \"code/cache\"))(suite \"test\" (command \"true\")))"
+    createDirectory (base </> "code")
+    let change = writeFile (base </> "code/file")
+    change "one"
+    let copyRoot = base </> "copy"
+    createDirectory copyRoot
+    Snapshot.copySources (base </> "code") copyRoot ["file"]
+    writeFile (copyRoot </> "file") "snapshot"
+    "one" <- readFile (base </> "code/file")
+    Just x <- F.fingerprint <$> measure
+    writeFile (base </> "code/cache") "ignored"
+    Just y <- F.fingerprint <$> measure
+    change "two"
+    Just z <- F.fingerprint <$> measure
+    unless (x == y && y /= z) (fail "local input hash")
+    createSymbolicLink "../yolo.sexp" (base </> "code/link")
+    void measure
+    source <- Local.discover (Just cfg)
+    Left (ExitFailure 3) <- try (F.observe True source False)
+    createSymbolicLink "/tmp" (base </> "code/escape")
+    Left (ExitFailure 3) <- try measure
+    pure ()

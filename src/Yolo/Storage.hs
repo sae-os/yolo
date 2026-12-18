@@ -60,14 +60,18 @@ private p = do
 matches :: IO Identity -> Identity -> IO ()
 matches act expected = act >>= \actual -> ensure (actual == expected) "workspace identity changed"
 
-registry :: IO FilePath
-registry = do
+registryPath :: IO FilePath
+registryPath = do
   x <- lookupEnv "XDG_DATA_HOME"
   base <- case x of
     Just s | s /= "" -> pure s
     _ -> (</> ".local/share") <$> getHomeDirectory
   ensure (isAbsolute base) "relative XDG_DATA_HOME"
-  let root = base </> "yolo"
+  pure (base </> "yolo")
+
+registry :: IO FilePath
+registry = do
+  root <- registryPath
   createDirectoryIfMissing True root
   root <$ private root
 
@@ -202,3 +206,10 @@ lockBusy p = bracket (openFd p ReadOnly flags) closeFd $ \fd -> do
   st <- getFdStatus fd
   ensure (isRegularFile st && linkCount st == 1) "invalid run lock"
   catchIOError (False <$ throwErrnoIfMinus1_ "flock" (flock (fromIntegral fd) 5)) (\e -> if ioeGetErrorType e == ResourceExhausted then pure True else ioError e)
+
+withReader :: FilePath -> IO a -> IO a
+withReader p action = bracket (openFd p ReadOnly flags{creat = Just 0o600}) closeFd $ \fd -> do
+  st <- getFdStatus fd
+  ensure (isRegularFile st && linkCount st == 1) "invalid operation lock"
+  catchIOError (setLock fd (ReadLock, AbsoluteSeek, 0, 0)) (\_ -> stop 5 "workspace busy")
+  action

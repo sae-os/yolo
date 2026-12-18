@@ -27,7 +27,7 @@ import Yolo.Validate
 
 data Action = List | Validate | Locked
 usage :: String
-usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version\n" ++ Planning.help ++ "\nUsage: yolo inspect --plan FILE [--json]\n       yolo prepare [CHANGE ... | --plan FILE --trust-plan] [--dest DIR] [-j N] [--json]\n       yolo workspaces | resume ID | clean ID [--dry-run | --force]\n       yolo run --trust-execution [--suite NAME]... [--json]\n       yolo runs | report ID | logs ID SUITE"
+usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version\n" ++ Planning.help ++ "\nUsage: yolo inspect --plan FILE [--json]\n       yolo prepare [CHANGE ... | --plan FILE --trust-plan] [--dest DIR] [-j N] [--json]\n       yolo workspaces | resume ID | clean ID [--dry-run | --force]\n       yolo plan --local [--config FILE] [--snapshot] [--allow-unlocked] [--json]\n       yolo clean --snapshot ID [--dry-run | --force]\n       yolo run --trust-execution [--snapshot | --fresh] [--suite NAME]... [--json]\n       yolo runs | report ID | logs ID SUITE"
 
 run :: String -> [String] -> IO ()
 run version argv = case argv of

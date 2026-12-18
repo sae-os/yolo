@@ -8,6 +8,7 @@ import Control.Monad
 import Data.Aeson hiding (Result)
 import qualified Data.Aeson.KeyMap as K
 import qualified Data.ByteString.Char8 as C
+import Data.Foldable (toList)
 import Data.List (nub, sortOn)
 import Data.Maybe
 import qualified Data.Text as T
@@ -21,9 +22,13 @@ import System.IO
 import System.Posix.Signals
 import Text.Read (readMaybe)
 import qualified Yolo.Baseline as Base
+import qualified Yolo.Fingerprint as F
+import qualified Yolo.Local as L
 import Yolo.Plan (canonical)
+import qualified Yolo.Snapshot as Snapshot
 import Yolo.Storage
 import Yolo.Supervise
+import qualified Yolo.Validate as V
 import Yolo.Workspace hiding (finish)
 
 data Policy = Policy {machine, quiet, keepGoing :: Bool, deadline :: Maybe Int, requested :: [String]} deriving (Show)
@@ -49,11 +54,14 @@ options args = do
   pure (Policy jsonMode silent keep limit names, key, rest)
 
 selectSuites :: Policy -> Input -> IO [Object]
-selectSuites opts input = do
-  names <- mapM (flip str "name") (suites input)
+selectSuites opts input = choose opts (suites input)
+
+choose :: Policy -> [Object] -> IO [Object]
+choose opts available = do
+  names <- mapM (flip str "name") available
   let selected = requested opts
   forM_ selected $ \n -> unless (n `elem` names) (stop 2 ("unknown suite: " ++ n))
-  pure [s | (n, s) <- zip names (suites input), null selected || n `elem` selected]
+  pure [s | (n, s) <- zip names available, null selected || n `elem` selected]
 
 history :: IO FilePath
 history = do
@@ -72,6 +80,14 @@ summary o = do
 display :: Bool -> Object -> IO ()
 display True o = C.putStrLn (canonical (Object o))
 display False o = do
+  forM_ [("inputs_changed", "Source"), ("snapshot_changed", "Snapshot")] $ \(k, n) ->
+    forM_ (K.lookup k o) $ \v ->
+      putStrLn
+        ( n ++ case v of
+            Bool True -> " inputs changed"
+            Bool False -> " inputs unchanged"
+            _ -> " comparison unavailable"
+        )
   summary o
   rows <- get o "suites" :: IO [Object]
   forM_ rows $ \row -> do
@@ -85,9 +101,10 @@ rowFor :: String -> Integer -> Result -> Value
 rowFor name ms (Result state code signal msg) = object ["name" .= name, "status" .= state, "duration_ms" .= ms, "exit_code" .= code, "signal" .= signal, "error" .= msg]
 
 -- One journal per invocation. Completed rows survive even if a later suite fails.
-runSuites :: Policy -> Journal -> Bool -> [Object] -> IO ()
-runSuites opts j modified selected = do
-  rid <- uuid
+data RunContext = RunContext {workDir :: FilePath, label :: String, info :: Object, completed :: String -> IO Object}
+
+runSuites :: Policy -> String -> RunContext -> Bool -> [Object] -> IO ()
+runSuites opts rid context modified selected = do
   root <- history
   let folder = root </> rid
   createDirectory folder
@@ -100,7 +117,9 @@ runSuites opts j modified selected = do
         pure (fromIntegral ((now - start) `div` 1000000) :: Integer)
       persist state rows = do
         ms <- elapsed begin
-        let doc = object ["schema" .= (1 :: Int), "id" .= rid, "workspace" .= wid j, "plan_sha256" .= plan_sha256 j, "execution_sha256" .= execution_sha256 j, "started" .= started, "duration_ms" .= ms, "modified" .= modified, "timeout_seconds" .= deadline opts, "keep_going" .= keepGoing opts, "status" .= (state :: String), "suites" .= (rows :: [Value])]
+        extra <- if state == "running" then pure K.empty else completed context state
+        Object common <- pure $ object ["schema" .= (1 :: Int), "id" .= rid, "workspace" .= label context, "started" .= started, "duration_ms" .= ms, "modified" .= modified, "timeout_seconds" .= deadline opts, "keep_going" .= keepGoing opts, "status" .= (state :: String), "suites" .= (rows :: [Value])]
+        let doc = Object (extra <> info context <> common)
         atomic (folder </> "report.json") (canonical doc)
         pure doc
       finish state rows = do
@@ -129,7 +148,7 @@ runSuites opts j modified selected = do
         start <- getMonotonicTimeNSec
         result <-
           catches
-            (convert <$> execute (path j) logs (not (quiet opts || machine opts)) (deadline opts) exe args)
+            (convert <$> execute (workDir context) logs (not (quiet opts || machine opts)) (deadline opts) exe args)
             [ Handler (\(e :: IOException) -> pure (Result "error" Nothing Nothing (Just (displayException e))))
             , Handler (\e -> case e of UserInterrupt -> pure (Result "cancelled" Nothing Nothing Nothing); _ -> throwIO e)
             ]
@@ -153,7 +172,7 @@ runSuites opts j modified selected = do
   thread <- myThreadId
   let install = installHandler sigTERM (CatchOnce (throwTo thread UserInterrupt)) Nothing
   withLock False (folder </> "lock") $ \_ -> bracket install (\old -> installHandler sigTERM old Nothing) $ \_ -> do
-    announce ("Run " ++ rid ++ " in workspace " ++ wid j)
+    announce ("Run " ++ rid ++ " in workspace " ++ label context)
     loop False [] selected
 
 -- Check the MESS ownership records before taking the exclusive operation lock.
@@ -184,20 +203,75 @@ executeManaged opts key = withRecord key $ \_ j input -> do
     let modified = Just fingerprint /= initial j
     when modified (hPutStrLn stderr "warning: workspace differs from prepared checkout")
     check
-    runSuites opts j modified selected
+    rid <- uuid
+    let meta = K.fromList [("plan_sha256", toJSON (plan_sha256 j)), ("execution_sha256", toJSON (execution_sha256 j))]
+    runSuites opts rid (RunContext root key meta (const (pure K.empty))) modified selected
 
 runCommand :: [String] -> IO ()
-runCommand ["--help"] = putStrLn "Usage: yolo run --trust-execution [CHANGE ... | --plan FILE --trust-plan | --workspace ID] [--suite NAME]... [--timeout SECONDS] [--keep-going] [--quiet] [--json]"
+runCommand ["--help"] = putStrLn "Usage: yolo run --trust-execution [--config FILE [--snapshot] | --fresh [CHANGE ...] | --plan FILE --trust-plan | --workspace ID] [--allow-unlocked] [--suite NAME]... [--timeout SECONDS] [--keep-going] [--quiet] [--json]"
 runCommand args = do
   (opts, key, rest) <- options args
+  (fresh, remaining) <- flag "--fresh" rest
+  let saved = elem "--plan" remaining
+  when (fresh && saved) (stop 2 "choose --fresh or --plan")
   case key of
     Just k -> executeManaged opts k
-    Nothing -> do
-      (jobs, more) <- jobArgs rest
+    Nothing | fresh || saved -> do
+      (jobs, more) <- jobArgs remaining
       (input, trust) <- planArgs more
       void (selectSuites opts input)
       j <- prepare input trust Nothing jobs
       executeManaged opts (wid j)
+    Nothing -> runLocal opts remaining
+
+-- Secondary inspection failures must not replace the suite outcome.
+inspectResult :: IO a -> IO (Maybe a)
+inspectResult action =
+  (Just <$> action)
+    `catches` [Handler (\(e :: IOException) -> warn (displayException e)), Handler (\(e :: ExitCode) -> warn (show e))]
+ where
+  warn reason = hPutStrLn stderr ("warning: post-run inspection failed: " ++ reason) >> pure Nothing
+
+checkLocation :: FilePath -> IO ()
+checkLocation root = do
+  reg <- registryPath >>= canonicalizePath
+  ensure (not (F.under root reg)) "set XDG_DATA_HOME outside the source tree"
+
+runLocal :: Policy -> [String] -> IO ()
+runLocal opts args = do
+  (src, unlocked, copy) <- localArgs args
+  let root = L.rootPath src
+  selected <- localSelection opts src
+  checkLocation root
+  L.withLocalLock False src $ do
+    before <- F.observe copy src unlocked
+    when (copy && isNothing (F.fingerprint before)) (stop 2 "plain snapshots require declared inputs")
+    rid <- uuid
+    let meta = K.fromList [("local", Bool True), ("reproducible", Bool False), ("snapshot", Bool copy), ("inventory", F.details before), ("source_sha256", toJSON (F.fingerprint before)), ("commands", toJSON selected)]
+        perform target = do
+          checked <- L.discover (Just (L.configPath src))
+          ensure (L.config checked == L.config src && L.mode checked == L.mode src) "configuration changed"
+          when copy $ do
+            captured <- F.observe copy src unlocked
+            ensure (F.fingerprint captured == F.fingerprint before && F.files captured == F.files before) "source changed during capture"
+          initialCopy <- if copy then Just <$> identity target else pure Nothing
+          let measure = traverse (scan False target) initialCopy
+          start <- measure
+          let compareInputs state = do
+                after <- join <$> inspectResult (F.fingerprint <$> F.observe copy src unlocked)
+                end <- join <$> inspectResult measure
+                pure $
+                  K.fromList $
+                    [("inputs_changed", toJSON ((/=) <$> F.fingerprint before <*> after)), ("source_after_sha256", toJSON after)]
+                      ++ [("snapshot_changed", toJSON ((/=) <$> start <*> end)) | copy]
+                      ++ [("snapshot_path", toJSON target) | copy && state /= "passed"]
+              context = RunContext target root meta compareInputs
+          runSuites opts rid context False selected
+    if copy
+      then Snapshot.withSnapshot rid root (F.files before) $ \target -> do
+        perform target `onException` void (inspectResult (Snapshot.finalize target False))
+        void (inspectResult (Snapshot.finalize target True))
+      else perform root
 
 -- A running report with no live writer is evidence of an interrupted run.
 -- Render this without rewriting the evidence or replaying any commands.
@@ -259,3 +333,31 @@ historyCommand cmd args = do
                 unless (C.null bytes) (C.hPut sink bytes >> copy)
           copy
     _ -> stop 2 "invalid history arguments"
+
+localArgs :: [String] -> IO (L.Source, Bool, Bool)
+localArgs args = do
+  (_, a) <- flag "--local" args
+  (copy, b) <- flag "--snapshot" a
+  (unlocked, c) <- flag "--allow-unlocked" b
+  (file, rest) <- option ["--config"] c
+  unless (null rest) (stop 2 "unexpected local arguments. Use --fresh for named changes")
+  src <- L.discover file
+  pure (src, unlocked, copy)
+
+localSelection :: Policy -> L.Source -> IO [Object]
+localSelection opts src = choose opts (map suite (toList (V.configSuites (L.config src))))
+ where
+  suite s = let c = V.suiteCommand s in K.fromList [("name", toJSON (V.unName (V.suiteName s))), ("executable", toJSON (V.unExecutable (V.executable c))), ("arguments", toJSON (V.arguments c))]
+
+preview :: [String] -> IO ()
+preview args
+  | elem "--help" args = putStrLn "Usage: yolo plan --local [--config FILE] [--suite NAME]... [--snapshot] [--allow-unlocked] [--json]"
+  | otherwise = do
+      when (any (\k -> elem k args) ["--trust-execution", "--workspace", "--keep-going", "--timeout", "--quiet"]) (stop 2 "invalid preview options")
+      (opts, _, rest) <- options ("--trust-execution" : args)
+      (src, unlocked, copy) <- localArgs rest
+      selected <- localSelection opts src
+      checkLocation (L.rootPath src)
+      view <- L.withLocalLock True src (F.observe copy src unlocked)
+      when (copy && isNothing (F.fingerprint view)) (stop 2 "plain snapshots require declared inputs")
+      emit (machine opts) (K.fromList [("schema", Number 1), ("local", Bool True), ("root", toJSON (L.rootPath src)), ("snapshot", Bool copy), ("suites", toJSON selected), ("inventory", F.details view), ("source_sha256", toJSON (F.fingerprint view)), ("files", toJSON (F.files view))])

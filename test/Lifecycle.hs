@@ -63,6 +63,16 @@ main = do
       invoke 0 "yolo" ["plan", "patch", "--strict", "--json"] >>= writeFile saved
       yolo ["prepare", "patch"]
     tree <- str direct "path"
+    withCurrentDirectory (tree </> "src/child") $ do
+      reject 2 ["run", "patch", "--trust-execution"]
+      preview <- yolo ["plan", "--local"]
+      actual <- str preview "root"
+      unless (actual == tree) (fail "nested discovery")
+      local <- yolo ["run", "--trust-execution", "--suite", "lock"]
+      True <- get local "local"
+      snapshotRun <- yolo ["run", "--snapshot", "--trust-execution", "--suite", "lock"]
+      True <- get snapshotRun "snapshot"
+      pure ()
     key <- str direct "id"
     let runArgs = ["run", "--workspace", key, "--trust-execution", "--json"]
         checkRun code args expected = do
@@ -78,6 +88,8 @@ main = do
     void (checkRun 1 ["--keep-going", "--timeout", "1"] ["failed", "passed", "timeout"])
     passed <- checkRun 0 ["--suite", "lock"] ["passed"]
     False <- get passed "modified"
+    actualWorkspace <- str passed "workspace"
+    unless (actualWorkspace == key) (fail "managed workspace identity")
     let rec = home </> "data/yolo" </> key
     withCurrentDirectory tree $ do
       "fork" <- readFile "src/child/file"
@@ -144,4 +156,40 @@ main = do
     reject 3 ["clean", pidKey, "--force"]
     "fork" <- readFile "publish/src/child/file"
     [] <- yolo ["workspaces"] >>= flip get "workspaces" :: IO [Object]
+    createDirectory "plain"
+    withCurrentDirectory "plain" $ do
+      writeFile "yolo.sexp" "(yolo (format 1)(inputs (include \"input\"))(suite \"modify\" (command \"sh\" \"-c\" \"echo edited >input\"))(suite \"bad\" (command \"false\")))"
+      writeFile "input" "one"
+      let localRun = ["run", "--trust-execution", "--suite", "modify"]
+      snap <- yolo (localRun ++ ["--snapshot"])
+      False <- get snap "inputs_changed"
+      True <- get snap "snapshot_changed"
+      "one" <- readFile "input"
+      changed <- yolo localRun
+      True <- get changed "inputs_changed"
+      failed <- invoke 1 "yolo" ["run", "--snapshot", "--trust-execution", "--suite", "bad", "--json"] >>= either fail pure . eitherDecodeStrict' . B.pack
+      retainedPath <- str failed "snapshot_path"
+      retainedId <- str failed "id"
+      writeFile (retainedPath </> "input") "save"
+      let clean = ["clean", "--snapshot", retainedId]
+      reject 3 clean
+      "save" <- readFile (retainedPath </> "input")
+      void (invoke 0 "yolo" (clean ++ ["--force"]))
+      False <- doesDirectoryExist retainedPath
+      pure ()
+    withCurrentDirectory "parent" $ do
+      writeFile "yolo.sexp" "(yolo (format 1)(suite \"bytes\" (command \"sh\" \"-c\" \"test ! -e .git && test ! -e build && grep -qx working file\")))"
+      writeFile "file" "staged"
+      void (gitCmd ["add", "file"])
+      let previewHash = yolo ["plan", "--local"] >>= flip str "source_sha256"
+      stagedHash <- previewHash
+      writeFile "file" "working\n"
+      workingHash <- previewHash
+      createDirectory "build"
+      writeFile "build/output" "ignored"
+      ignoredHash <- previewHash
+      unless (stagedHash /= workingHash && workingHash == ignoredHash) (fail "working inputs")
+      void (yolo ["run", "--snapshot", "--trust-execution"])
+      "staged" <- gitCmd ["show", ":file"]
+      pure ()
     putStrLn "Offline lifecycle passed"

@@ -27,6 +27,8 @@ import Yolo.Baseline
 
 tests :: IO ()
 tests = do
+  let inputs x = loadConfig ("(yolo (format 1)(inputs (include \"" <> x <> "\"))(suite \"x\" (command \"true\")))")
+  unless (isRight (inputs ".config") && all (isLeft . inputs) ["../x", "a/.git/x", "/x", "a//b", "*.o"]) (fail "inputs")
   bytes <- B.readFile "test/fixtures/list-locked.json"
   Right (Baseline "SaeOS" ps) <- pure (eitherDecodeStrict' (bytes <> B.replicate 1048576 32))
   unless (M.size ps == 3 && not (validRemote "https://u:p@host/x") && validRemote "ssh://git@host:22/x") (fail "listing")

@@ -1,6 +1,6 @@
 # Running trusted local suites
 
-YOLO runs the commands in a verified plan with your user permissions,
+YOLO runs the configured commands with your user permissions,
 environment, credentials and network access. A prepared checkout separates
 build files from your source tree. It provides no sandbox. Review the
 distribution, selected commits, forks and commands first. Do not use this
@@ -9,17 +9,19 @@ untrusted code.
 
 ## Choose the inputs
 
+The default runs in place. See [local execution](local.md) for discovery, snapshots and input reports.
+
 ```sh
 yolo run --trust-execution
-yolo run getrandom --trust-execution --suite build --suite boot
+yolo run --fresh getrandom --trust-execution --suite build --suite boot
 yolo run --workspace WORKSPACE_ID --trust-execution --suite boot
 yolo inspect --plan ../plan.json
 yolo run --plan ../plan.json --trust-plan --trust-execution
 ```
 
-Every invocation requires explicit execution consent. Direct runs accept
+Every invocation requires explicit execution consent. Fresh runs accept
 the selection and configuration options from [planning](planning.md).
-Direct and imported runs prepare a new managed workspace. Imports require
+Fresh and imported runs prepare a new managed workspace. Imports require
 both trust flags. Jobs (-j or --jobs) control preparation only.
 
 Supply a full ready workspace UUID from `yolo workspaces` for a rerun.
@@ -47,7 +49,7 @@ to hide live output and keep the summary. Use --json for the final schema
 Each stream has a separate log. The runner preserves binary output.
 
 ```sh
-yolo run getrandom --trust-execution --keep-going --timeout 1800 --json
+yolo run --fresh getrandom --trust-execution --keep-going --timeout 1800 --json
 ```
 
 There is no default deadline. The optional timeout applies separately to
@@ -87,6 +89,6 @@ without a writer is displayed as interrupted. No command restarts it.
 Private files under `$XDG_DATA_HOME/yolo/runs/<run-id>/` include
 `report.json` and `suites/<name>/stdout.log` and `stderr.log`. The default
 data root is ~/.local/share. Logs may contain secrets and are not redacted.
-Runs keep their workspaces, including failed runs. Use `yolo clean ID --dry-run`
+Managed runs keep their workspaces, including failed runs. Use `yolo clean ID --dry-run`
 before [workspace cleanup](workspaces.md). History remains after cleanup.
 Monitor disk usage because there is no automatic retention limit.
