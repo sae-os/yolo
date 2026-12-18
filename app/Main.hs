@@ -15,7 +15,7 @@ main = do
   mapM_ (\h -> hSetEncoding h utf8) [stdout, stderr]
   args <- getArgs
   case args of
-    cmd : _ | cmd `elem` ["prepare"] -> do
+    cmd : _ | cmd `elem` ["prepare", "resume", "workspaces"] -> do
       self <- getExecutablePath
       executeFile "python3" True (["-I", "-c", helper, self] ++ args) Nothing
     _ -> run (showVersion version) args

@@ -304,10 +304,61 @@ def finish(record, j, stage):
         sync_dir(record)
 
 
+def resume(binary, record, j, jobs):
+    raw = plan_input(binary, [], str(record / "plan.json"), True)
+    plan = json.loads(raw)
+    require(hashlib.sha256(raw).hexdigest() == j["snapshot"] and
+            plan["execution"]["distribution"] == j["distribution"] and
+            all(plan[k] == j[k] for k in ("plan_sha256", "execution_sha256")))
+    target = Path(j["path"])
+    stage = target.parent / (".yolo-" + record.name)
+    if j["phase"] == "publishing" and os.path.lexists(target):
+        require(not os.path.lexists(stage / "tree"))
+        finish(record, j, stage)
+        return
+    require(not os.path.lexists(target), "destination occupied or already published")
+    if j["phase"] == "registered":
+        stage.mkdir(0o700)
+        j["stage"] = identity(stage, True)
+        save(record, j, "initializing")
+    require(j["phase"] in ("initializing", "syncing", "verifying", "publishing"))
+    complete(record, j, plan, jobs)
+
+
+def existing(binary, command, parser, args):
+    if command == "workspaces":
+        opts = parser.parse_args(args)
+        rows = []
+        for record in sorted(registry().iterdir()):
+            if os.path.lexists(record / "journal"):
+                require(record_path(record.name) == record)
+                rows.append(report(load(record)))
+        if opts.json:
+            show(dict(schema=1, workspaces=rows), True)
+        else:
+            for row in rows:
+                show(row, False)
+        return
+    parser.add_argument("id")
+    parser.add_argument("-j", "--jobs", type=int, default=4)
+    opts = parser.parse_args(args)
+    if not 1 <= opts.jobs <= 64:
+        parser.error("jobs must be between 1 and 64")
+    record = record_path(opts.id)
+    require(record.is_dir() and os.path.lexists(record / "journal"), "unknown workspace")
+    identity(record, True)
+    with lock(record / "lock"):
+        j = load(record)
+        resume(binary, record, j, opts.jobs)
+        show(report(j), opts.json)
+
+
 def main(binary, command, args):
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog="yolo " + command, allow_abbrev=False)
     parser.add_argument("--json", action="store_true")
+    if command != "prepare":
+        return existing(binary, command, parser, args)
     parser.add_argument("-j", "--jobs", type=int, default=4)
     parser.add_argument("--plan")
     parser.add_argument("--trust-plan", action="store_true")

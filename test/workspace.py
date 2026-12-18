@@ -8,6 +8,24 @@ api = runpy.run_path("src/workspace.py")
 
 
 class Tests(unittest.TestCase):
+    def test_handoff_after_rename(self):
+        with tempfile.TemporaryDirectory() as d:
+            parent = Path(d).resolve()
+            record = parent / "record"
+            record.mkdir(0o700)
+            target = parent / "target"
+            raw = json.dumps(dict(execution=dict(distribution={}), plan_sha256="p", execution_sha256="e")).encode()
+            j = api["register"](record, raw, target, True)
+            stage = api["stage_path"](record, j)
+            tree = stage / "tree"
+            tree.mkdir()
+            j["tree"] = api["identity"](tree)
+            api["save"](record, j, "publishing")
+            api["publish"](tree, target)
+            api["finish"](record, j, stage)
+            self.assertTrue(target.exists())
+            self.assertFalse((record / "journal").exists())
+
     def test_publish(self):
         with tempfile.TemporaryDirectory() as d:
             src, dst = Path(d)/"src", Path(d)/"dst"
