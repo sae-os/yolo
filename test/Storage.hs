@@ -6,6 +6,7 @@ import System.Directory
 import System.Exit
 import System.FilePath
 import System.Posix.Files
+import qualified Yolo.Fingerprint as F
 import qualified Yolo.Local as Local
 import Yolo.Storage
 import qualified Yolo.Workspace as W
@@ -46,3 +47,19 @@ tests = do
     withLock False (base </> "lock") $ \check -> do
       Left (ExitFailure 5) <- try (withLock False (base </> "lock") id)
       check
+    let cfg = base </> "yolo.sexp"
+        measure = Local.discover (Just cfg) >>= flip F.observe False
+    Nothing <- F.fingerprint <$> measure
+    writeFile cfg "(yolo (format 1)(inputs (include \"code\")(exclude \"code/cache\"))(suite \"test\" (command \"true\")))"
+    createDirectory (base </> "code")
+    let change = writeFile (base </> "code/file")
+    change "one"
+    Just x <- F.fingerprint <$> measure
+    writeFile (base </> "code/cache") "ignored"
+    Just y <- F.fingerprint <$> measure
+    change "two"
+    Just z <- F.fingerprint <$> measure
+    unless (x == y && y /= z) (fail "local input hash")
+    createSymbolicLink "/tmp" (base </> "code/escape")
+    Left (ExitFailure 3) <- try measure
+    pure ()
