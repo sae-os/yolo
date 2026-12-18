@@ -60,7 +60,8 @@ request name mib handle file = do
           pure $ case errors of
             Left _ -> failure "E400" "failed reading MESS diagnostics"
             Right stderrBytes
-              | B.length bytes > mib * limit || B.length stderrBytes > limit -> failure "E401" ("MESS output exceeds " ++ show mib ++ " MiB")
+              | B.length stderrBytes > limit -> failure "E401" "MESS output exceeds 1 MiB"
+              | B.length bytes > mib * limit -> failure "E401" ("MESS output exceeds " ++ show mib ++ " MiB")
               | ExitFailure n <- status, n < 0 -> failure "E402" "MESS terminated by signal"
               | otherwise -> handle status bytes
         )

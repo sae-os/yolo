@@ -49,7 +49,7 @@ instance FromJSON Project where
           && validPin (pin p)
           && all part (T.splitOn "/" (path p))
           && not (T.null (selector p))
-          && (kind p == "branch" || kind p == "tag" || (kind p == "commit" && selector p == pin p))
+          && validSelector p
       )
       (fail "invalid project")
     pure p
@@ -74,5 +74,16 @@ instance FromJSON Baseline where
                   Nothing -> ancestor k
                   Just p -> Just (pid p, path p == k)
         consistent p = ancestor (path p) == fmap (\k -> (k, True)) (parent p)
-    unless (schema == (1 :: Int) && cmd == ("list" :: Text) && fmt == ("sha1" :: Text) && ok && locked && null (errors :: [Value]) && not (T.null ws) && not (null ps) && M.size index == length ps && M.size paths == length ps && all consistent ps) (fail "invalid locked listing")
+    unless (schema == (1 :: Int) && cmd == ("list" :: Text) && fmt == ("sha1" :: Text) && ok && locked && null (errors :: [Value]) && not (T.null (T.strip ws) || T.any isControl ws) && not (null ps) && M.size index == length ps && M.size paths == length ps && all consistent ps) (fail "invalid locked listing")
     pure (Baseline ws index)
+
+validSelector :: Project -> Bool
+validSelector p
+  | kind p == "commit" = selector p == pin p
+  | otherwise =
+      (kind p == "tag" || (kind p == "branch" && ref /= "HEAD"))
+        && not (T.isPrefixOf "-" ref || T.isSuffixOf "." ref || T.isInfixOf ".." ref || T.isInfixOf "@{" ref)
+        && T.all (\c -> c > ' ' && c /= '\DEL' && not (T.any (== c) "~^:?*[\\")) ref
+        && all (\x -> not (T.null x || T.isPrefixOf "." x || T.isSuffixOf ".lock" x)) (T.splitOn "/" ref)
+ where
+  ref = selector p

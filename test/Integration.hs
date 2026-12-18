@@ -1,5 +1,7 @@
 module Integration (tests) where
 
+import Data.List (isInfixOf)
+
 import Control.Exception (bracket)
 import Control.Monad (unless)
 import System.Directory
@@ -20,7 +22,7 @@ tests = do
         unless (actual == (status, out, err)) (fail (show (args, actual)))
       ok args out = check args ExitSuccess out ""
       file cmd f = [cmd, "--config", "test/fixtures/valid/" ++ f ++ ".sexp"]
-      usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version\n"
+      usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version\nUsage: yolo plan [CHANGE ... | --all] [--config FILE] [--overrides FILE] [--source PROJECT=CHANGE]... [--strict] [--json]\n"
   ok [] usage
   ok ["--help"] usage
   ok ["--version"] "yolo 0.0.0\n"
@@ -92,3 +94,26 @@ tests = do
       ok ["list"] "Format: 1\n\nSUITE  COMMAND\ntest   mess \"$(touch BAD)\"\n\n1 suite\n"
       after <- listDirectory "."
       unless (before == after) (fail "unexpected files")
+    fixture <- readFile "test/fixtures/list-locked.json"
+    writeFile (dir </> "mess") ("#!" ++ shell ++ "\n[ \"$1\" = list ] || exit 9\nprintf '%1048577s' ' '\necho '" ++ fixture ++ "'\n")
+    withCurrentDirectory dir $ do
+      let plan args = readProcessWithExitCode absolute ("plan" : "--json" : args) ""
+          change n url = "(change \"" ++ n ++ "\" (project \"system\") (remote \"https://host/" ++ url ++ "\")(commit \"" ++ replicate 40 'a' ++ "\"))"
+      writeFile "integration.sexp" "invalid"
+      (ExitSuccess, base, warning) <- plan []
+      unless ("W501" `isInfixOf` warning && "\"reproducible\":false" `isInfixOf` base) (fail base)
+      (ExitFailure 3, "", _) <- plan ["--strict"]
+      (ExitFailure 2, "", _) <- plan ["--all", "a"]
+      writeFile "integration.sexp" ("(integration (format 1)" ++ change "a" "one" ++ change "b" "two" ++ ")")
+      (ExitFailure 3, "", _) <- plan ["--all"]
+      (ExitSuccess, selected, _) <- plan ["--all", "--source", "system=b"]
+      unless ("\"via\":\"cli\"" `isInfixOf` selected) (fail selected)
+      again <- plan ["a", "b", "--source", "system=b"]
+      unless (again == (ExitSuccess, selected, warning)) (fail (show again))
+      writeFile "integration.sexp" ("(integration (format 1)" ++ change "a" "one" ++ change "b" "two" ++ "(resolve-source \"system\" (from \"b\")))")
+      (ExitSuccess, resolved, _) <- plan ["--all"]
+      unless ("\"via\":\"file\"" `isInfixOf` resolved) (fail resolved)
+      (ExitFailure 3, "", _) <- plan ["--all", "--source", "system=a"]
+      (ExitSuccess, _, _) <- plan ["a"]
+      (ExitFailure 2, "", _) <- plan ["unknown"]
+      pure ()

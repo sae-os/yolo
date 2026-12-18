@@ -75,3 +75,10 @@ tests = do
   check $ \n -> case makePlan "a" (a{source = "https://example.org/x" <> T.pack (show (n :: Int))}) of
     Right other -> planHash sample /= planHash other && executionHash sample /= executionHash other
     _ -> False
+  let ring = M.fromList [("a", node mempty (S.singleton "b")), ("b", node mempty (S.singleton "c")), ("c", node mempty (S.singleton "a"))]
+  unless (select ring (S.singleton "c") == Right ["a", "b", "c"]) (fail "legal test cycle")
+  unless (all (not . validRemote) ["file:///repo", "ssh://a:b@host/repo", "https://host:99999/path", "https://host/x#frag", "https://host/x?q", "https://host/"]) (fail "forbidden remote")
+  let project = ps M.! "system"
+  unless (all (\s -> not (validSelector project{selector = s})) ["HEAD", "-x", "x..y", "x.lock", "x@{y", "x//y"]) (fail "bad selector")
+  let revised = makePlan "a" a{revision = T.replicate 40 "b"}
+  unless (either (const False) (\r -> planHash sample /= planHash r && executionHash sample /= executionHash r) revised) (fail "revision digest")

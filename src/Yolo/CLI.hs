@@ -1,5 +1,7 @@
 module Yolo.CLI (run) where
 
+import qualified Yolo.Planning as Planning
+
 import System.FilePath (replaceFileName)
 import Yolo.Mess (validateLock)
 
@@ -19,13 +21,14 @@ import Yolo.Validate
 
 data Action = List | Validate | Locked
 usage :: String
-usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version"
+usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version\n" ++ Planning.help
 
 run :: String -> [String] -> IO ()
 run version argv = case argv of
   [] -> putStrLn usage
   ["--help"] -> putStrLn usage
   ["--version"] -> putStrLn ("yolo " ++ version)
+  "plan" : args -> Planning.runPlan args
   "list" : args -> options List args
   "validate" : args -> options Validate args
   _ -> bad
