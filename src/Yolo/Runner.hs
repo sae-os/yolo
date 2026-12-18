@@ -25,6 +25,7 @@ import qualified Yolo.Baseline as Base
 import qualified Yolo.Fingerprint as F
 import qualified Yolo.Local as L
 import Yolo.Plan (canonical)
+import qualified Yolo.Snapshot as Snapshot
 import Yolo.Storage
 import Yolo.Supervise
 import qualified Yolo.Validate as V
@@ -199,17 +200,47 @@ executeManaged opts key = withRecord key $ \_ j input -> do
     runSuites opts rid (RunContext root key meta (const (pure K.empty))) modified selected
 
 runCommand :: [String] -> IO ()
-runCommand ["--help"] = putStrLn "Usage: yolo run --trust-execution [CHANGE ... | --plan FILE --trust-plan | --workspace ID] [--suite NAME]... [--timeout SECONDS] [--keep-going] [--quiet] [--json]"
+runCommand ["--help"] = putStrLn "Usage: yolo run --trust-execution [--config FILE [--snapshot] | --fresh [CHANGE ...] | --plan FILE --trust-plan | --workspace ID] [--allow-unlocked] [--suite NAME]... [--timeout SECONDS] [--keep-going] [--quiet] [--json]"
 runCommand args = do
   (opts, key, rest) <- options args
+  (fresh, remaining) <- flag "--fresh" rest
+  let saved = elem "--plan" remaining
+  when (fresh && saved) (stop 2 "choose --fresh or --plan")
   case key of
     Just k -> executeManaged opts k
-    Nothing -> do
-      (jobs, more) <- jobArgs rest
+    Nothing | fresh || saved -> do
+      (jobs, more) <- jobArgs remaining
       (input, trust) <- planArgs more
       void (selectSuites opts input)
       j <- prepare input trust Nothing jobs
       executeManaged opts (wid j)
+    Nothing -> runLocal opts remaining
+
+runLocal :: Policy -> [String] -> IO ()
+runLocal opts args = do
+  (src, unlocked, copy) <- localArgs args
+  let root = L.rootPath src
+  selected <- localSelection opts src
+  reg <- registry
+  ensure (not (F.under root reg)) "set XDG_DATA_HOME outside the source tree"
+  L.withLocalLock src $ do
+    before <- F.observe src unlocked
+    when (copy && isNothing (F.fingerprint before)) (stop 2 "plain snapshots require declared inputs")
+    rid <- uuid
+    let meta = K.fromList [("local", Bool True), ("reproducible", Bool False), ("snapshot", Bool copy), ("inventory", F.details before), ("source_sha256", toJSON (F.fingerprint before)), ("commands", toJSON selected)]
+        perform target = do
+          checked <- L.discover (Just (L.configPath src))
+          ensure (L.config checked == L.config src && L.mode checked == L.mode src) "configuration changed"
+          when copy $ do
+            captured <- F.observe src unlocked
+            ensure (F.fingerprint captured == F.fingerprint before && F.files captured == F.files before) "source changed during capture"
+          let context = RunContext target root meta (const (pure K.empty))
+          runSuites opts rid context False selected
+    if copy
+      then Snapshot.withSnapshot rid root (F.files before) $ \target -> do
+        perform target `onException` Snapshot.finalize target False
+        Snapshot.finalize target True
+      else perform root
 
 -- A running report with no live writer is evidence of an interrupted run.
 -- Render this without rewriting the evidence or replaying any commands.

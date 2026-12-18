@@ -63,6 +63,16 @@ main = do
       invoke 0 "yolo" ["plan", "patch", "--strict", "--json"] >>= writeFile saved
       yolo ["prepare", "patch"]
     tree <- str direct "path"
+    withCurrentDirectory (tree </> "src/child") $ do
+      reject 2 ["run", "patch", "--trust-execution"]
+      preview <- yolo ["plan", "--local"]
+      actual <- str preview "root"
+      unless (actual == tree) (fail "nested discovery")
+      local <- yolo ["run", "--trust-execution", "--suite", "lock"]
+      True <- get local "local"
+      snapshotRun <- yolo ["run", "--snapshot", "--trust-execution", "--suite", "lock"]
+      True <- get snapshotRun "snapshot"
+      pure ()
     key <- str direct "id"
     let runArgs = ["run", "--workspace", key, "--trust-execution", "--json"]
         checkRun code args expected = do
