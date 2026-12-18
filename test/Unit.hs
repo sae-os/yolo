@@ -1,5 +1,8 @@
 module Unit (tests) where
 
+import System.Directory (listDirectory)
+import Yolo.Validate
+
 import Data.List.NonEmpty (NonEmpty (..))
 import Yolo.Config
 import Yolo.Suite
@@ -44,3 +47,31 @@ tests = do
         _ -> fail c
     )
     [("()", "E100"), ("(yolo)", "E101"), ("(yolo (format 1))", "E103"), ("(yolo (format 1) (format 1))", "E104"), ("(yolo (format 1) (suite bad))", "E105"), ("(yolo (format 1) (suite \"x\" (command make)))", "E108"), ("(yolo (format 1) (suite \"x\" (command \"a\" b)))", "E111")]
+  valid <- listDirectory "test/fixtures/valid"
+  mapM_
+    ( \f -> do
+        bytes <- B.readFile ("test/fixtures/valid/" ++ f)
+        unless (isRight (loadConfig bytes)) (fail f)
+    )
+    valid
+  mapM_
+    ( \(f, c, col) -> do
+        bytes <- B.readFile ("test/fixtures/invalid/" ++ f ++ ".sexp")
+        case loadConfig bytes of
+          Left (err :| _) | code err == c && fmap start (primary err) == Just (Pos (col - 1) 1 col) -> pure ()
+          other -> fail (f ++ show other)
+    )
+    [ ("duplicate-suite", "E201", 53)
+    , ("duplicate-command", "E107", 43)
+    , ("invalid-suite-name", "E200", 25)
+    , ("missing-command", "E106", 18)
+    , ("unknown-field", "E109", 18)
+    , ("empty-executable", "E202", 38)
+    , ("unsupported-format", "E102", 7)
+    , ("missing-format", "E101", 1)
+    , ("unterminated-string", "E006", 7)
+    , ("multiple-expressions", "E053", 4)
+    ]
+  case loadConfig "(yolo (format 1)(suite \"A\" (command \" \"))(suite \"b\" (command \"a\n\")))" of
+    Left errs | fmap code errs == ("E200" :| ["E202", "E202"]) -> pure ()
+    other -> fail (show other)

@@ -1,5 +1,8 @@
 module Property (tests, check) where
 
+import qualified Data.List.NonEmpty as NE
+import Yolo.Validate
+
 import Yolo.Diagnostic
 import Yolo.Parser
 import Yolo.Sexp
@@ -29,3 +32,17 @@ tests = do
      in case parse bytes of
           Left err -> maybe True (\s -> start s <= end s && offset (end s) <= B.length bytes) (primary err)
           Right expr -> not (null (show expr))
+  let suite name args = "(suite " <> quote name <> " (command \"make\" " <> T.unwords (map quote args) <> "))"
+      document space body = E.encodeUtf8 ("(yolo" <> space <> "(format 1)" <> space <> body <> ")")
+  check $ \raw ->
+    let args = map (T.filter (/= '\0') . T.pack) raw
+        body = suite "b" args <> suite "a" []
+        normal = loadConfig (document " " body)
+     in normal == loadConfig (document ";test\r\n" body) && case normal of
+          Right cfg -> map (\s -> (unName (suiteName s), arguments (suiteCommand s))) (NE.toList (configSuites cfg)) == [("b", args), ("a", [])]
+          Left _ -> False
+  check $ \n ->
+    let s = suite ("x" <> T.pack (show (abs (n :: Integer)))) []
+     in case loadConfig (document " " (s <> s)) of
+          Left errs -> code (NE.head errs) == "E201"
+          Right _ -> False
