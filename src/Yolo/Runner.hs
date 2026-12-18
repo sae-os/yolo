@@ -91,6 +91,7 @@ runSuites opts j modified selected = do
   root <- history
   let folder = root </> rid
   createDirectory folder
+  createDirectory (folder </> "suites")
   syncDir root
   started <- getCurrentTime
   begin <- getMonotonicTimeNSec
@@ -119,7 +120,7 @@ runSuites opts j modified selected = do
         name <- str suite "name"
         exe <- str suite "executable"
         args <- get suite "arguments"
-        let logs = folder </> name
+        let logs = folder </> "suites" </> name
         createDirectory logs
         running <- placeholder "running" suite
         pending <- mapM (placeholder "pending") rest
@@ -249,7 +250,7 @@ historyCommand cmd args = do
       doc <- loadReport rid
       rows <- get doc "suites" :: IO [Object]
       ensure (any (\o -> K.lookup "name" o == Just (toJSON n)) rows) "unknown suite"
-      folder <- (</> rid </> n) <$> history
+      folder <- (</> rid </> "suites" </> n) <$> history
       void (private folder)
       forM_ [("stdout.log", stdout), ("stderr.log", stderr)] $ \(filename, sink) ->
         regular (folder </> filename) (const (pure ())) $ \h -> do
