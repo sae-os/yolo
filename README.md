@@ -1,10 +1,8 @@
 # YOLO — Your Orchestrator for Linked Operations
 
-YOLO reads integration test suites for multi-repository distributions.
-You can validate a configuration, list its commands, and optionally ask MESS
-to verify the distribution lockfile offline. No suite commands run in this
-stage. Checkout creation, test execution and hosting providers
-are future work.
+YOLO plans integration changes across repositories and prepares independent
+checkouts at verified commits through MESS. Suite execution and hosting
+provider integration are future work. See [workspace preparation](docs/workspaces.md).
 
 ## Try it
 
@@ -36,13 +34,14 @@ make check
 
 Make uses your current environment. Outside the development shell, install
 GHC, Cabal, the packages in `yolo.cabal` (including Aeson and QuickCheck),
-GNU Make, Fourmolu and REUSE. Cabal builds offline against installed packages.
+GNU Make, Fourmolu, REUSE, Git and Python 3.11+. Cabal builds offline against installed packages.
 
 | Target | Purpose |
 | --- | --- |
 | `make`, `make build` | Build the CLI |
 | `make run ARGS="..."` | Run the CLI with trusted shell arguments |
-| `make test` | Run all tests |
+| `make test` | Run default tests |
+| `make test-lifecycle` | Exercise both tools offline with compatible MESS on PATH |
 | `make test-unit`, `make test-property`, `make test-integration` | Run one group |
 | `make fmt`, `make fmt-check` | Format or check Haskell sources |
 | `make lint` | Check REUSE licensing |
