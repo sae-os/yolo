@@ -11,6 +11,7 @@ run: build
 	@"$$($(CABAL) list-bin exe:yolo)" $(ARGS)
 
 test:
+	python3 -B test/workspace.py
 	$(TEST)
 
 test-unit test-property test-integration:

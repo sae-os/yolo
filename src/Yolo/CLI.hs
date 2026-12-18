@@ -1,6 +1,12 @@
 module Yolo.CLI (run) where
 
+import Data.Aeson (Value (..))
+import Data.Aeson.Key (toText)
+import qualified Data.Aeson.KeyMap as K
+import qualified Data.ByteString.Char8 as C
+import Yolo.Plan
 import qualified Yolo.Planning as Planning
+import Yolo.Saved
 
 import System.FilePath (replaceFileName)
 import Yolo.Mess (validateLock)
@@ -21,13 +27,14 @@ import Yolo.Validate
 
 data Action = List | Validate | Locked
 usage :: String
-usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version\n" ++ Planning.help
+usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version\n" ++ Planning.help ++ "\nUsage: yolo inspect --plan FILE [--json]"
 
 run :: String -> [String] -> IO ()
 run version argv = case argv of
   [] -> putStrLn usage
   ["--help"] -> putStrLn usage
   ["--version"] -> putStrLn ("yolo " ++ version)
+  "inspect" : args -> inspectPlan args
   "plan" : args -> Planning.runPlan args
   "list" : args -> options List args
   "validate" : args -> options Validate args
@@ -80,3 +87,19 @@ listing cfg = unlines $ ["Format: " ++ show (configFormat cfg), "", row "SUITE" 
   escape t
     | T.null t || T.any (\c -> isSpace c || isControl c || c == '"' || c == '\\') t = show (T.unpack t)
     | otherwise = T.unpack t
+
+inspectPlan :: [String] -> IO ()
+inspectPlan args = case filter (/= "--json") args of
+  ["--help"] -> putStrLn inspectUsage
+  ["--plan", file] | length args <= 3 -> do
+    input <- try (withBinaryFile file ReadMode (\h -> B.hGet h (limit + 1)))
+    raw <- either (\e -> hPrint stderr (e :: IOException) >> exitWith (ExitFailure 4)) pure input
+    case decodePlan raw of
+      Left msg -> hPutStrLn stderr ("invalid saved plan: " ++ msg) >> exitWith (ExitFailure 2)
+      Right p | "--json" `elem` args -> C.putStrLn (canonical (document p))
+      Right p -> case document p of
+        Object o -> mapM_ (\(k, v) -> C.putStrLn (canonical (String (toText k)) <> ": " <> canonical v)) (K.toAscList o)
+        _ -> exitWith (ExitFailure 2)
+  _ -> hPutStrLn stderr inspectUsage >> exitWith (ExitFailure 2)
+ where
+  inspectUsage = "Usage: yolo inspect --plan FILE [--json]"

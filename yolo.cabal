@@ -4,7 +4,7 @@ version:       0.0.0
 license:       AGPL-3.0-only
 license-file:  LICENSE
 build-type:    Simple
-extra-source-files: test/fixtures/valid/*.sexp, test/fixtures/invalid/*.sexp, test/fixtures/list-locked.json
+extra-source-files: src/workspace.py, test/workspace.py, test/fixtures/valid/*.sexp, test/fixtures/invalid/*.sexp, test/fixtures/list-locked.json
 
 executable yolo
   autogen-modules: Paths_yolo
