@@ -8,6 +8,7 @@ import Control.Monad
 import Data.Aeson hiding (Result)
 import qualified Data.Aeson.KeyMap as K
 import qualified Data.ByteString.Char8 as C
+import Data.Foldable (toList)
 import Data.List (nub, sortOn)
 import Data.Maybe
 import qualified Data.Text as T
@@ -21,9 +22,12 @@ import System.IO
 import System.Posix.Signals
 import Text.Read (readMaybe)
 import qualified Yolo.Baseline as Base
+import qualified Yolo.Fingerprint as F
+import qualified Yolo.Local as L
 import Yolo.Plan (canonical)
 import Yolo.Storage
 import Yolo.Supervise
+import qualified Yolo.Validate as V
 import Yolo.Workspace hiding (finish)
 
 data Policy = Policy {machine, quiet, keepGoing :: Bool, deadline :: Maybe Int, requested :: [String]} deriving (Show)
@@ -49,11 +53,14 @@ options args = do
   pure (Policy jsonMode silent keep limit names, key, rest)
 
 selectSuites :: Policy -> Input -> IO [Object]
-selectSuites opts input = do
-  names <- mapM (flip str "name") (suites input)
+selectSuites opts input = choose opts (suites input)
+
+choose :: Policy -> [Object] -> IO [Object]
+choose opts available = do
+  names <- mapM (flip str "name") available
   let selected = requested opts
   forM_ selected $ \n -> unless (n `elem` names) (stop 2 ("unknown suite: " ++ n))
-  pure [s | (n, s) <- zip names (suites input), null selected || n `elem` selected]
+  pure [s | (n, s) <- zip names available, null selected || n `elem` selected]
 
 history :: IO FilePath
 history = do
@@ -259,3 +266,30 @@ historyCommand cmd args = do
                 unless (C.null bytes) (C.hPut sink bytes >> copy)
           copy
     _ -> stop 2 "invalid history arguments"
+
+localArgs :: [String] -> IO (L.Source, Bool, Bool)
+localArgs args = do
+  (_, a) <- flag "--local" args
+  (copy, b) <- flag "--snapshot" a
+  (unlocked, c) <- flag "--allow-unlocked" b
+  (file, rest) <- option ["--config"] c
+  unless (null rest) (stop 2 "unexpected local arguments. Use --fresh for named changes")
+  src <- L.discover file
+  pure (src, unlocked, copy)
+
+localSelection :: Policy -> L.Source -> IO [Object]
+localSelection opts src = choose opts (map suite (toList (V.configSuites (L.config src))))
+ where
+  suite s = let c = V.suiteCommand s in K.fromList [("name", toJSON (V.unName (V.suiteName s))), ("executable", toJSON (V.unExecutable (V.executable c))), ("arguments", toJSON (V.arguments c))]
+
+preview :: [String] -> IO ()
+preview args
+  | elem "--help" args = putStrLn "Usage: yolo plan --local [--config FILE] [--suite NAME]... [--snapshot] [--allow-unlocked] [--json]"
+  | otherwise = do
+      when (any (\k -> elem k args) ["--trust-execution", "--workspace", "--keep-going", "--timeout", "--quiet"]) (stop 2 "invalid preview options")
+      (opts, _, rest) <- options ("--trust-execution" : args)
+      (src, unlocked, copy) <- localArgs rest
+      selected <- localSelection opts src
+      view <- F.observe src unlocked
+      when (copy && isNothing (F.fingerprint view)) (stop 2 "plain snapshots require declared inputs")
+      emit (machine opts) (K.fromList [("schema", Number 1), ("local", Bool True), ("root", toJSON (L.rootPath src)), ("snapshot", Bool copy), ("suites", toJSON selected), ("inventory", F.details view), ("source_sha256", toJSON (F.fingerprint view)), ("files", toJSON (F.files view))])

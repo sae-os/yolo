@@ -90,6 +90,8 @@ tests = do
     withCurrentDirectory dir $ do
       writeFile "yolo.sexp" "(yolo (format 1)(suite \"test\" (command \"mess\" \"$(touch BAD)\")))"
       before <- listDirectory "."
+      (ExitSuccess, previewText, "") <- readProcessWithExitCode absolute ["plan", "--local", "--json"] ""
+      unless (isInfixOf "\"source_sha256\":null" previewText) (fail previewText)
       ok ["validate"] "Configuration valid. 1 suite.\n"
       ok ["list"] "Format: 1\n\nSUITE  COMMAND\ntest   mess \"$(touch BAD)\"\n\n1 suite\n"
       after <- listDirectory "."
