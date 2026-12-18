@@ -6,6 +6,7 @@ import System.Directory
 import System.Exit
 import System.FilePath
 import System.Posix.Files
+import qualified Yolo.Local as Local
 import Yolo.Storage
 import qualified Yolo.Workspace as W
 
@@ -22,6 +23,13 @@ tests = do
       b = base </> "b"
   bracket_ (createDirectory base) (removePathForcibly base) $ do
     createDirectory a
+    writeFile (base </> "yolo.sexp") "(yolo (format 1)(suite \"root\" (command \"true\")))"
+    withCurrentDirectory a $ do
+      src <- Local.discover Nothing
+      unless (Local.rootPath src == base && Local.mode src == Local.Plain) (fail "parent discovery")
+      writeFile "yolo.sexp" "(yolo (format 1)(suite \"child\" (command \"true\")))"
+      child <- Local.discover Nothing
+      unless (Local.rootPath child == a) (fail "nearest config")
     createDirectory b
     Left (ExitFailure 3) <- try (publish a b)
     removeDirectory b

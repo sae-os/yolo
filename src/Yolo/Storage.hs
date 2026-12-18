@@ -202,3 +202,10 @@ lockBusy p = bracket (openFd p ReadOnly flags) closeFd $ \fd -> do
   st <- getFdStatus fd
   ensure (isRegularFile st && linkCount st == 1) "invalid run lock"
   catchIOError (False <$ throwErrnoIfMinus1_ "flock" (flock (fromIntegral fd) 5)) (\e -> if ioeGetErrorType e == ResourceExhausted then pure True else ioError e)
+
+withReader :: FilePath -> IO a -> IO a
+withReader p action = bracket (openFd p ReadOnly flags{creat = Just 0o600}) closeFd $ \fd -> do
+  st <- getFdStatus fd
+  ensure (isRegularFile st && linkCount st == 1) "invalid operation lock"
+  catchIOError (setLock fd (ReadLock, AbsoluteSeek, 0, 0)) (\_ -> stop 5 "workspace busy")
+  action
