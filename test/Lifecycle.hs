@@ -78,6 +78,8 @@ main = do
     void (checkRun 1 ["--keep-going", "--timeout", "1"] ["failed", "passed", "timeout"])
     passed <- checkRun 0 ["--suite", "lock"] ["passed"]
     False <- get passed "modified"
+    actualWorkspace <- str passed "workspace"
+    unless (actualWorkspace == key) (fail "managed workspace identity")
     let rec = home </> "data/yolo" </> key
     withCurrentDirectory tree $ do
       "fork" <- readFile "src/child/file"

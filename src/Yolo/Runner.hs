@@ -92,9 +92,10 @@ rowFor :: String -> Integer -> Result -> Value
 rowFor name ms (Result state code signal msg) = object ["name" .= name, "status" .= state, "duration_ms" .= ms, "exit_code" .= code, "signal" .= signal, "error" .= msg]
 
 -- One journal per invocation. Completed rows survive even if a later suite fails.
-runSuites :: Policy -> Journal -> Bool -> [Object] -> IO ()
-runSuites opts j modified selected = do
-  rid <- uuid
+data RunContext = RunContext {workDir :: FilePath, label :: String, info :: Object, completed :: String -> IO Object}
+
+runSuites :: Policy -> String -> RunContext -> Bool -> [Object] -> IO ()
+runSuites opts rid context modified selected = do
   root <- history
   let folder = root </> rid
   createDirectory folder
@@ -107,7 +108,9 @@ runSuites opts j modified selected = do
         pure (fromIntegral ((now - start) `div` 1000000) :: Integer)
       persist state rows = do
         ms <- elapsed begin
-        let doc = object ["schema" .= (1 :: Int), "id" .= rid, "workspace" .= wid j, "plan_sha256" .= plan_sha256 j, "execution_sha256" .= execution_sha256 j, "started" .= started, "duration_ms" .= ms, "modified" .= modified, "timeout_seconds" .= deadline opts, "keep_going" .= keepGoing opts, "status" .= (state :: String), "suites" .= (rows :: [Value])]
+        extra <- if state == "running" then pure K.empty else completed context state
+        Object common <- pure $ object ["schema" .= (1 :: Int), "id" .= rid, "workspace" .= label context, "started" .= started, "duration_ms" .= ms, "modified" .= modified, "timeout_seconds" .= deadline opts, "keep_going" .= keepGoing opts, "status" .= (state :: String), "suites" .= (rows :: [Value])]
+        let doc = Object (extra <> info context <> common)
         atomic (folder </> "report.json") (canonical doc)
         pure doc
       finish state rows = do
@@ -136,7 +139,7 @@ runSuites opts j modified selected = do
         start <- getMonotonicTimeNSec
         result <-
           catches
-            (convert <$> execute (path j) logs (not (quiet opts || machine opts)) (deadline opts) exe args)
+            (convert <$> execute (workDir context) logs (not (quiet opts || machine opts)) (deadline opts) exe args)
             [ Handler (\(e :: IOException) -> pure (Result "error" Nothing Nothing (Just (displayException e))))
             , Handler (\e -> case e of UserInterrupt -> pure (Result "cancelled" Nothing Nothing Nothing); _ -> throwIO e)
             ]
@@ -160,7 +163,7 @@ runSuites opts j modified selected = do
   thread <- myThreadId
   let install = installHandler sigTERM (CatchOnce (throwTo thread UserInterrupt)) Nothing
   withLock False (folder </> "lock") $ \_ -> bracket install (\old -> installHandler sigTERM old Nothing) $ \_ -> do
-    announce ("Run " ++ rid ++ " in workspace " ++ wid j)
+    announce ("Run " ++ rid ++ " in workspace " ++ label context)
     loop False [] selected
 
 -- Check the MESS ownership records before taking the exclusive operation lock.
@@ -191,7 +194,9 @@ executeManaged opts key = withRecord key $ \_ j input -> do
     let modified = Just fingerprint /= initial j
     when modified (hPutStrLn stderr "warning: workspace differs from prepared checkout")
     check
-    runSuites opts j modified selected
+    rid <- uuid
+    let meta = K.fromList [("plan_sha256", toJSON (plan_sha256 j)), ("execution_sha256", toJSON (execution_sha256 j))]
+    runSuites opts rid (RunContext root key meta (const (pure K.empty))) modified selected
 
 runCommand :: [String] -> IO ()
 runCommand ["--help"] = putStrLn "Usage: yolo run --trust-execution [CHANGE ... | --plan FILE --trust-plan | --workspace ID] [--suite NAME]... [--timeout SECONDS] [--keep-going] [--quiet] [--json]"
