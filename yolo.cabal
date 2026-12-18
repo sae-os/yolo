@@ -32,4 +32,4 @@ library
   default-extensions: OverloadedStrings, BangPatterns
   ghc-options: -Wall -Werror
   build-depends: base, text, bytestring, containers, aeson, process, filepath, cryptohash-sha256
-  exposed-modules: Yolo.Span, Yolo.Diagnostic, Yolo.Lexer, Yolo.Parser, Yolo.Sexp, Yolo.Suite, Yolo.Config, Yolo.Validate, Yolo.CLI, Yolo.Mess, Yolo.Baseline, Yolo.Changes, Yolo.Graph, Yolo.Resolve
+  exposed-modules: Yolo.Span, Yolo.Diagnostic, Yolo.Lexer, Yolo.Parser, Yolo.Sexp, Yolo.Suite, Yolo.Config, Yolo.Validate, Yolo.CLI, Yolo.Mess, Yolo.Baseline, Yolo.Changes, Yolo.Graph, Yolo.Resolve, Yolo.Distribution

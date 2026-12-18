@@ -1,5 +1,7 @@
 module Planning where
 
+import Yolo.Distribution
+
 import Yolo.Resolve
 
 import qualified Data.Set as S
@@ -50,3 +52,4 @@ tests = do
         ]
     )
     (fail "conflict resolution")
+  unless (not (dirty ["src"] "?? src/file\0?? .mess/config\0") && dirty ["src"] "?? src2/file\0" && dirty [] " M Makefile\0" && dirty [] "A  x\0") (fail "distribution status")
