@@ -7,7 +7,7 @@
       eachSystem = f: nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
         system: f nixpkgs.legacyPackages.${system}
       );
-      tools = pkgs: with pkgs; [ (ghc.withPackages (p: [ p.QuickCheck p.aeson p.cryptohash-sha256 ])) haskellPackages.fourmolu cabal-install gnumake reuse python3 git makeWrapper ];
+      tools = pkgs: with pkgs; [ (ghc.withPackages (p: [ p.QuickCheck p.aeson p.cryptohash-sha256 ])) haskellPackages.fourmolu cabal-install gnumake reuse git makeWrapper ];
     in {
       packages = eachSystem (pkgs: {
         default = pkgs.stdenv.mkDerivation {

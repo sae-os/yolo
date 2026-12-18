@@ -36,4 +36,4 @@ help:
 
 .PHONY: test-lifecycle
 test-lifecycle: build
-	PATH="$$(dirname "$$($(CABAL) list-bin exe:yolo)"):$$PATH" python3 test/lifecycle.py
+	PATH="$$(dirname "$$($(CABAL) list-bin exe:yolo)"):$$PATH" runghc -XOverloadedStrings -XBangPatterns -isrc test/Lifecycle.hs
