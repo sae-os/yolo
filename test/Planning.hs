@@ -1,5 +1,7 @@
 module Planning where
 
+import Yolo.Resolve
+
 import qualified Data.Set as S
 import qualified Data.Text as T
 import Property (check)
@@ -34,3 +36,17 @@ tests = do
      in case result of
           Left _ -> False
           Right xs -> let positions = M.fromList (zip xs [0 :: Int ..]) in length xs == length names && all (\(n, c) -> all (\p -> M.lookup p positions < M.lookup n positions) (requires c)) rows && result == select (M.fromList (reverse rows)) (M.keysSet graph)
+  let a = node mempty mempty
+      b = a{source = "https://other/x"}
+      choose x = resolve (Baseline "SaeOS" ps) (M.fromList [("a", a), ("b", x)])
+      pick = M.singleton "system" "b"
+  unless
+    ( and
+        [ isRight (choose a mempty mempty)
+        , isLeft (choose b mempty mempty)
+        , isRight (choose b pick pick)
+        , isLeft (choose b pick (M.singleton "system" "a"))
+        , isLeft (choose (b{revision = T.replicate 40 "b"}) pick pick)
+        ]
+    )
+    (fail "conflict resolution")
