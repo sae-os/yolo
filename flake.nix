@@ -1,0 +1,36 @@
+{
+  description = "YOLO — Your Orchestrator for Linked Operations";
+  inputs.nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+
+  outputs = { nixpkgs, self }:
+    let
+      eachSystem = f: nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
+        system: f nixpkgs.legacyPackages.${system}
+      );
+      tools = pkgs: with pkgs; [ ghc cabal-install gnumake reuse ];
+    in {
+      packages = eachSystem (pkgs: {
+        default = pkgs.stdenv.mkDerivation {
+          pname = "yolo";
+          version = "0.0.0";
+          src = ./.;
+          nativeBuildInputs = tools pkgs;
+          preBuild = "export HOME=$TMPDIR; reuse lint";
+          doCheck = true;
+          checkTarget = "test";
+          installPhase = ''
+            install -Dm755 "$(cabal --config-file=/dev/null list-bin exe:yolo)" "$out/bin/yolo"
+          '';
+          meta.mainProgram = "yolo";
+        };
+      });
+
+      checks = eachSystem (pkgs: {
+        package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      });
+
+      devShells = eachSystem (pkgs: {
+        default = pkgs.mkShell { packages = tools pkgs; };
+      });
+    };
+}
