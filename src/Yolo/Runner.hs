@@ -1,0 +1,199 @@
+{-# LANGUAGE ScopedTypeVariables #-}
+
+module Yolo.Runner where
+
+import Control.Concurrent (myThreadId)
+import Control.Exception
+import Control.Monad
+import Data.Aeson hiding (Result)
+import qualified Data.Aeson.KeyMap as K
+import qualified Data.ByteString.Char8 as C
+import Data.List (nub, sortOn)
+import Data.Maybe
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as E
+import Data.Time.Clock
+import GHC.Clock
+import System.Directory
+import System.Exit
+import System.FilePath
+import System.IO
+import System.Posix.Signals
+import Text.Read (readMaybe)
+import qualified Yolo.Baseline as Base
+import Yolo.Plan (canonical)
+import Yolo.Storage
+import Yolo.Supervise
+import Yolo.Workspace hiding (finish)
+
+data Policy = Policy {machine, quiet, keepGoing :: Bool, deadline :: Maybe Int, requested :: [String]} deriving (Show)
+
+options :: [String] -> IO (Policy, Maybe String, [String])
+options args = do
+  (trust, a) <- flag "--trust-execution" args
+  unless trust (stop 2 "running host commands requires --trust-execution")
+  (jsonMode, b) <- flag "--json" a
+  (silent, c) <- flag "--quiet" b
+  (keep, d) <- flag "--keep-going" c
+  (seconds, e) <- option ["--timeout"] d
+  limit <- forM seconds $ \v -> case readMaybe v of
+    Just n | n > 0 && n <= 2147483647 -> pure n
+    _ -> stop 2 "expected positive timeout in seconds"
+  (key, f) <- option ["--workspace"] e
+  let collect names rest [] = pure (reverse names, reverse rest)
+      collect names rest ("--suite" : n : xs) | Base.validId (T.pack n) = collect (n : names) rest xs
+      collect _ _ ("--suite" : _) = stop 2 "expected suite name"
+      collect names rest (v : vs) = collect names (v : rest) vs
+  (names, rest) <- collect [] [] f
+  when (nub names /= names || isJust key && not (null rest)) (stop 2 "duplicate suite or incompatible workspace options")
+  pure (Policy jsonMode silent keep limit names, key, rest)
+
+selectSuites :: Policy -> Input -> IO [Object]
+selectSuites opts input = do
+  names <- mapM (flip str "name") (suites input)
+  let selected = requested opts
+  forM_ selected $ \n -> unless (n `elem` names) (stop 2 ("unknown suite: " ++ n))
+  pure [s | (n, s) <- zip names (suites input), null selected || n `elem` selected]
+
+history :: IO FilePath
+history = do
+  root <- (</> "runs") <$> registry
+  createDirectoryIfMissing False root
+  root <$ private root
+
+summary :: Object -> IO ()
+summary o = do
+  rid <- str o "id"
+  key <- str o "workspace"
+  state <- str o "status"
+  modified <- get o "modified"
+  putStrLn (rid ++ "  " ++ state ++ "  workspace " ++ key ++ if modified then " (modified)" else "")
+
+display :: Bool -> Object -> IO ()
+display True o = C.putStrLn (canonical (Object o))
+display False o = do
+  summary o
+  rows <- get o "suites" :: IO [Object]
+  forM_ rows $ \row -> do
+    n <- str row "name"
+    state <- str row "status"
+    ms <- get row "duration_ms" :: IO Integer
+    putStrLn (n ++ "  " ++ state ++ "  " ++ show ms ++ " ms")
+
+data Result = Result String (Maybe Int) (Maybe Int) (Maybe String)
+rowFor :: String -> Integer -> Result -> Value
+rowFor name ms (Result state code signal msg) = object ["name" .= name, "status" .= state, "duration_ms" .= ms, "exit_code" .= code, "signal" .= signal, "error" .= msg]
+
+-- One journal per invocation. Completed rows survive even if a later suite fails.
+runSuites :: Policy -> Journal -> Bool -> [Object] -> IO ()
+runSuites opts j modified selected = do
+  rid <- uuid
+  root <- history
+  let folder = root </> rid
+  createDirectory folder
+  syncDir root
+  started <- getCurrentTime
+  begin <- getMonotonicTimeNSec
+  let elapsed start = do
+        now <- getMonotonicTimeNSec
+        pure (fromIntegral ((now - start) `div` 1000000) :: Integer)
+      persist state rows = do
+        ms <- elapsed begin
+        let doc = object ["schema" .= (1 :: Int), "id" .= rid, "workspace" .= wid j, "plan_sha256" .= plan_sha256 j, "execution_sha256" .= execution_sha256 j, "started" .= started, "duration_ms" .= ms, "modified" .= modified, "timeout_seconds" .= deadline opts, "keep_going" .= keepGoing opts, "status" .= (state :: String), "suites" .= (rows :: [Value])]
+        atomic (folder </> "report.json") (canonical doc)
+        pure doc
+      finish state rows = do
+        Object reportObj <- persist state rows
+        display (machine opts) reportObj
+        case state of
+          "passed" -> pure ()
+          "cancelled" -> exitWith (ExitFailure 130)
+          "error" -> exitWith (ExitFailure 4)
+          _ -> exitWith (ExitFailure 1)
+      placeholder state suite = do
+        name <- str suite "name"
+        pure (rowFor name 0 (Result state Nothing Nothing Nothing))
+      announce msg = unless (machine opts || quiet opts) (hPutStrLn stderr msg)
+      loop failed done [] = finish (if failed then "failed" else "passed") done
+      loop failed done (suite : rest) = do
+        name <- str suite "name"
+        exe <- str suite "executable"
+        args <- get suite "arguments"
+        let logs = folder </> name
+        createDirectory logs
+        running <- placeholder "running" suite
+        pending <- mapM (placeholder "pending") rest
+        void (persist "running" (done ++ running : pending))
+        announce ("Running " ++ name)
+        start <- getMonotonicTimeNSec
+        result <-
+          catches
+            (convert <$> execute (path j) logs (not (quiet opts || machine opts)) (deadline opts) exe args)
+            [ Handler (\(e :: IOException) -> pure (Result "error" Nothing Nothing (Just (displayException e))))
+            , Handler (\e -> case e of UserInterrupt -> pure (Result "cancelled" Nothing Nothing Nothing); _ -> throwIO e)
+            ]
+        ms <- elapsed start
+        let Result state _ _ msg = result
+            rows = done ++ [rowFor name ms result]
+            abort status = mapM (placeholder "skipped") rest >>= finish status . (rows ++)
+        mapM_ (hPutStrLn stderr) msg
+        announce (name ++ "  " ++ state)
+        case state of
+          "passed" -> loop failed rows rest
+          "error" -> abort state
+          "cancelled" -> abort state
+          _ | keepGoing opts -> loop True rows rest
+          _ -> abort "failed"
+      convert TimedOut = Result "timeout" Nothing Nothing Nothing
+      convert (Exited ExitSuccess) = Result "passed" (Just 0) Nothing Nothing
+      convert (Exited (ExitFailure n))
+        | n < 0 = Result "failed" Nothing (Just (-n)) Nothing
+        | otherwise = Result "failed" (Just n) Nothing Nothing
+  thread <- myThreadId
+  let install = installHandler sigTERM (CatchOnce (throwTo thread UserInterrupt)) Nothing
+  withLock False (folder </> "lock") $ \_ -> bracket install (\old -> installHandler sigTERM old Nothing) $ \_ -> do
+    announce ("Run " ++ rid ++ " in workspace " ++ wid j)
+    loop False [] selected
+
+-- Check the MESS ownership records before taking the exclusive operation lock.
+-- Local edits may differ from the pins, but missing or exchanged clones cannot run.
+executeManaged :: Policy -> String -> IO ()
+executeManaged opts key = withRecord key $ \_ j input -> do
+  ensure (managed j && phase j == "ready") "expected a ready managed workspace"
+  selected <- selectSuites opts input
+  let root = path j
+  expected <- needed (tree j)
+  matches (identity root) expected
+  void (identity (root </> ".mess"))
+  status <- mess root ["status"]
+  rows <- get status "projects" :: IO [Object]
+  let ids = map (K.lookup "id")
+  ensure (sortOn id (ids rows) == ids (projects input) && K.lookup "conditions" status == Just (toJSON ([] :: [String]))) "unexpected projects or pending operation"
+  forM_ rows $ \row -> do
+    conditions <- get row "conditions" :: IO [String]
+    ensure (all (`elem` ["modified", "staged", "unstaged", "untracked", "head-changed", "on-branch", "ignored"]) conditions && all (\k -> maybe False (/= Null) (K.lookup k row)) ["head", "installed", "locked"]) "invalid project ownership or state"
+  withLock True (root </> ".mess/operation.lock") $ \check -> do
+    forM_ ((root, dist input) : [(root </> T.unpack p, s) | s <- projects input, Just (String p) <- [K.lookup "path" s]]) $ \(repo, obj) -> do
+      void (identity repo)
+      void (identity (repo </> ".git"))
+      origin <- str obj "remote"
+      actual <- git repo ["config", "--get-all", "remote.origin.url"]
+      ensure (actual == E.encodeUtf8 (T.pack origin) <> "\n") "unexpected repository origin"
+    fingerprint <- scan False root expected
+    let modified = Just fingerprint /= initial j
+    when modified (hPutStrLn stderr "warning: workspace differs from prepared checkout")
+    check
+    runSuites opts j modified selected
+
+runCommand :: [String] -> IO ()
+runCommand ["--help"] = putStrLn "Usage: yolo run --trust-execution [CHANGE ... | --plan FILE --trust-plan | --workspace ID] [--suite NAME]... [--timeout SECONDS] [--keep-going] [--quiet] [--json]"
+runCommand args = do
+  (opts, key, rest) <- options args
+  case key of
+    Just k -> executeManaged opts k
+    Nothing -> do
+      (jobs, more) <- jobArgs rest
+      (input, trust) <- planArgs more
+      void (selectSuites opts input)
+      j <- prepare input trust Nothing jobs
+      executeManaged opts (wid j)

@@ -55,7 +55,7 @@ main = do
     direct <- withCurrentDirectory "dist" $ do
       void (gitCmd ["remote", "add", "origin", "ssh://git@host/dist"])
       writeFile "manifest.sexp" manifest
-      writeFile "yolo.sexp" "(yolo (format 1)(suite \"never\" (command \"false\")))"
+      writeFile "yolo.sexp" "(yolo (format 1)(suite \"fail\" (command \"false\"))(suite \"ok\" (command \"printf\" \"literal\"))(suite \"slow\" (command \"sleep\" \"10\")))"
       writeFile "integration.sexp" ("(integration (format 1)(change \"patch\" (project \"child\")(remote \"ssh://git@host/fork\")(commit \"" ++ forkOid ++ "\")))")
       void (invoke 0 "mess" ["init"])
       void (invoke 0 "mess" ["update"])
@@ -64,6 +64,20 @@ main = do
       yolo ["prepare", "patch"]
     tree <- str direct "path"
     key <- str direct "id"
+    let runArgs = ["run", "--workspace", key, "--trust-execution", "--json"]
+        checkRun code args expected = do
+          text <- invoke code "yolo" (runArgs ++ args)
+          doc <- either fail pure (eitherDecodeStrict' (B.pack text))
+          rows <- get doc "suites" :: IO [Object]
+          states <- mapM (flip str "status") rows
+          unless (states == expected) (fail text)
+          pure doc
+    reject 2 ["run", "--workspace", key]
+    reject 2 (runArgs ++ ["--suite", "invalid"])
+    void (checkRun 1 ["--suite", "ok", "--suite", "fail"] ["failed", "skipped"])
+    void (checkRun 1 ["--keep-going", "--timeout", "1"] ["failed", "passed", "timeout"])
+    passed <- checkRun 0 ["--suite", "ok"] ["passed"]
+    False <- get passed "modified"
     let rec = home </> "data/yolo" </> key
     withCurrentDirectory tree $ do
       "fork" <- readFile "src/child/file"
@@ -77,6 +91,8 @@ main = do
     withLock True (tree </> ".mess/operation.lock") $ \_ -> reject 5 ["clean", key, "--force"]
     createDirectory (tree </> "build")
     writeFile (tree </> "build/private") "keep"
+    edited <- checkRun 0 ["--suite", "ok"] ["passed"]
+    True <- get edited "modified"
     reject 3 ["clean", key]
     void (yolo ["clean", key, "--force"])
     False <- exists tree

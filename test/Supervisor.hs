@@ -6,11 +6,16 @@ import qualified Data.ByteString as B
 import System.Directory
 import System.Exit
 import System.FilePath
+import qualified Yolo.Runner as Runner
 import Yolo.Storage
 import Yolo.Supervise
 
 tests :: IO ()
 tests = do
+  Left (ExitFailure 2) <- try (Runner.options ["--trust-plan"])
+  Left (ExitFailure 2) <- try (Runner.options ["--trust-execution", "--suite", "boot", "--suite", "boot"])
+  Left (ExitFailure 2) <- try (Runner.options ["--trust-execution", "--workspace", "x", "change"])
+  Left (ExitFailure 2) <- try (Runner.options ["--trust-execution", "--timeout", "0"])
   root <- getTemporaryDirectory >>= canonicalizePath
   logs <- (root </>) <$> uuid
   bracket_ (createDirectory logs) (removePathForcibly logs) $ do
