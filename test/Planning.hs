@@ -2,6 +2,7 @@ module Planning where
 
 import Data.Aeson (object, (.=))
 import Yolo.Plan
+import Yolo.Saved
 import Yolo.Validate (loadConfig)
 
 import Yolo.Distribution
@@ -82,3 +83,7 @@ tests = do
   unless (all (\s -> not (validSelector project{selector = s})) ["HEAD", "-x", "x..y", "x.lock", "x@{y", "x//y"]) (fail "bad selector")
   let revised = makePlan "a" a{revision = T.replicate 40 "b"}
   unless (either (const False) (\r -> planHash sample /= planHash r && executionHash sample /= executionHash r) revised) (fail "revision digest")
+  let raw = canonical (document sample)
+  unless (isRight (decodePlan raw) && isLeft (decodePlan ("{\"schema\":1," <> B.tail raw)) && isLeft (decodePlan (B.init raw))) (fail "saved plan")
+  Right bad <- pure (makePlan "a" a{requires = S.singleton "unknown"})
+  unless (isLeft (decodePlan (canonical (document bad)))) (fail "rehashed invalid graph")
