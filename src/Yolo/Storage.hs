@@ -114,10 +114,13 @@ regular p check = bracket acquire hClose
     check fd
     fdToHandle fd
 
+inputLimit :: Int
+inputLimit = 16777217
+
 readBounded :: FilePath -> IO B.ByteString
 readBounded p = regular p (const (pure ())) $ \h -> do
-  b <- B.hGet h 16777218
-  when (B.length b > 16777217) (stop 2 "input too large")
+  b <- B.hGet h (inputLimit + 1)
+  when (B.length b > inputLimit) (stop 2 "input too large")
   pure b
 
 withLock :: Bool -> FilePath -> (IO () -> IO a) -> IO a
