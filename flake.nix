@@ -31,7 +31,7 @@
       });
 
       devShells = eachSystem (pkgs: {
-        default = pkgs.mkShell { packages = tools pkgs; };
+        default = pkgs.mkShell { packages = tools pkgs ++ [ pkgs.python3 pkgs.util-linux ]; };
       });
     };
 }

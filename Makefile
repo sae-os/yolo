@@ -37,3 +37,9 @@ help:
 .PHONY: test-lifecycle
 test-lifecycle: build
 	PATH="$$(dirname "$$($(CABAL) list-bin exe:yolo)"):$$PATH" runghc -XOverloadedStrings -XBangPatterns -isrc test/Lifecycle.hs
+
+PROFILES ?= repos:10 repos:100 files:10000
+REPEATS ?= 3
+.PHONY: bench
+bench: build
+	@PATH="$$(dirname "$$($(CABAL) list-bin exe:yolo)"):$$PATH" python3 test/audit/bench.py --profiles $(PROFILES) --repeats $(REPEATS)
