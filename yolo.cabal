@@ -4,7 +4,7 @@ version:       0.0.0
 license:       AGPL-3.0-only
 license-file:  LICENSE
 build-type:    Simple
-extra-source-files: test/fixtures/valid/*.sexp, test/fixtures/invalid/*.sexp
+extra-source-files: test/fixtures/valid/*.sexp, test/fixtures/invalid/*.sexp, test/fixtures/list-locked.json
 
 executable yolo
   autogen-modules: Paths_yolo
@@ -16,7 +16,7 @@ executable yolo
   build-depends:    base >= 4.14 && < 5, yolo
 
 test-suite checks
-  other-modules: Unit, Property, Integration
+  other-modules: Unit, Property, Integration, Planning
   type: exitcode-stdio-1.0
   main-is: Main.hs
   hs-source-dirs: test
@@ -24,12 +24,12 @@ test-suite checks
   default-extensions: OverloadedStrings
   ghc-options: -Wall -Werror -threaded
   build-tool-depends: yolo:yolo
-  build-depends: base, QuickCheck, process, text, bytestring, directory, filepath, yolo
+  build-depends: base, QuickCheck, process, text, bytestring, directory, filepath, yolo, containers, aeson
 
 library
   hs-source-dirs: src
   default-language: Haskell2010
   default-extensions: OverloadedStrings, BangPatterns
   ghc-options: -Wall -Werror
-  build-depends: base, text, bytestring, containers, aeson, process, filepath
-  exposed-modules: Yolo.Span, Yolo.Diagnostic, Yolo.Lexer, Yolo.Parser, Yolo.Sexp, Yolo.Suite, Yolo.Config, Yolo.Validate, Yolo.CLI, Yolo.Mess
+  build-depends: base, text, bytestring, containers, aeson, process, filepath, cryptohash-sha256
+  exposed-modules: Yolo.Span, Yolo.Diagnostic, Yolo.Lexer, Yolo.Parser, Yolo.Sexp, Yolo.Suite, Yolo.Config, Yolo.Validate, Yolo.CLI, Yolo.Mess, Yolo.Baseline, Yolo.Changes, Yolo.Graph, Yolo.Resolve, Yolo.Distribution, Yolo.Plan, Yolo.Planning
