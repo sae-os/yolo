@@ -8,6 +8,21 @@ api = runpy.run_path("src/workspace.py")
 
 
 class Tests(unittest.TestCase):
+    def test_scan(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            tree = root / "tree"
+            tree.mkdir()
+            other = root / "keep"
+            other.write_text("local")
+            (tree/"link").symlink_to(other)
+            ident = api["identity"](tree)
+            initial = api["scan"](tree, ident)
+            (tree/"ignored").write_text("changed")
+            self.assertNotEqual(initial, api["scan"](tree, ident))
+            api["scan"](tree, ident, True)
+            self.assertEqual(other.read_text(), "local")
+
     def test_handoff_after_rename(self):
         with tempfile.TemporaryDirectory() as d:
             parent = Path(d).resolve()

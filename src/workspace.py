@@ -9,7 +9,7 @@ import stat
 import tempfile
 import uuid
 import hashlib
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import subprocess
 import sys
@@ -79,7 +79,7 @@ def read(path, limit=16777217):
 
 
 @contextmanager
-def lock(path, mess=False):
+def lock(path, mess=False, removing=False):
     fd = os.open(path, os.O_NOFOLLOW | os.O_RDWR | os.O_CREAT, 0o600)
     try:
         st = os.fstat(fd)
@@ -89,7 +89,8 @@ def lock(path, mess=False):
         except BlockingIOError:
             raise Failure("workspace busy", 5)
         yield
-        require(os.path.samestat(st, path.lstat()))
+        if not removing:
+            require(os.path.samestat(st, path.lstat()))
     finally:
         os.close(fd)
 
@@ -288,6 +289,9 @@ def complete(record, j, plan, jobs):
         require(identity(tree) == j["tree"] and stage_path(record, j) == stage)
         if not j["managed"]:
             destination(target)
+        fingerprint = scan(tree, j["tree"])
+        require(j.get("initial", fingerprint) == fingerprint, "staged checkout changed")
+        j["initial"] = fingerprint
         save(record, j, "publishing")
         publish(tree, target)
     finish(record, j, stage)
@@ -325,6 +329,102 @@ def resume(binary, record, j, jobs):
     complete(record, j, plan, jobs)
 
 
+def mount(fd):
+    return next(line for line in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines()
+                if line.startswith("mnt_id:"))
+
+
+@contextmanager
+def directory(name, parent=None):
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        if parent is not None:
+            require(mount(fd) == mount(parent), "refusing to cross mount")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def scan(path, expected, remove=False):
+    """Fingerprint files, Git internals and ignored content without following links."""
+    digest = hashlib.sha256()
+
+    def walk(fd, prefix):
+        for name in sorted(os.listdir(fd)):
+            st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            rel = prefix + (name,)
+            folder = stat.S_ISDIR(st.st_mode)
+            if name == ".git":
+                require(folder, "external Git directory")
+            if prefix[-1:] == (".git",):
+                require(name not in ("worktrees", "commondir", "gitdir"), "linked worktree")
+            digest.update(repr((rel, st.st_mode)).encode())
+            if folder:
+                with directory(name, fd) as child:
+                    walk(child, rel)
+                if remove:
+                    os.rmdir(name, dir_fd=fd)
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                digest.update(repr(os.readlink(name, dir_fd=fd)).encode())
+            else:
+                require(stat.S_ISREG(st.st_mode), "special file")
+                # Closing another descriptor for this inode releases a POSIX lock.
+                if rel != (".mess", "operation.lock") and not remove:
+                    with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                           dir_fd=fd), "rb") as source:
+                        require(mount(source.fileno()) == mount(fd))
+                        digest.update(hashlib.file_digest(source, "sha256").digest())
+            if remove and rel != (".mess", "operation.lock"):
+                os.unlink(name, dir_fd=fd)
+        if remove and prefix == (".mess",) and "operation.lock" in os.listdir(fd):
+            os.unlink("operation.lock", dir_fd=fd)
+
+    require(identity(path) == expected)
+    with directory(path.parent) as parent:
+        with directory(path.name, parent) as fd:
+            st = os.fstat(fd)
+            require([st.st_dev, st.st_ino] == expected)
+            walk(fd, ())
+        if remove:
+            require(identity(path) == expected)
+            os.rmdir(path.name, dir_fd=parent)
+            os.fsync(parent)
+    return digest.hexdigest()
+
+
+def cleanup(record, j, opts):
+    target = Path(j["path"])
+    published = j["managed"] and j["phase"] in ("publishing", "ready", "cleaning") and os.path.lexists(target)
+    stage = None if published else stage_path(record, j)
+    tree = target if published else stage / "tree"
+    require(j["managed"] or tree != target)
+    if stage:
+        require(set(os.listdir(stage)) <= {"tree"}, "unexpected staging files")
+    present = os.path.lexists(tree)
+    if present:
+        require(identity(tree) == j["tree"], "unverified checkout")
+        identity(tree / ".mess")
+    with lock(tree / ".mess/operation.lock", True, removing=True) if present else nullcontext():
+        changed = present and scan(tree, j["tree"]) != j.get("initial")
+        if changed:
+            print("Checkout or Git metadata changed or incomplete. Local work may be lost.", file=sys.stderr)
+        if opts.dry_run:
+            return dict(report(j), protected=changed, dry_run=True)
+        require(not changed or opts.force, "preserve local changes or use --force")
+        require(load(record) == j)
+        if stage:
+            stage_path(record, j)
+        save(record, j, "cleaning")
+        if present:
+            scan(tree, j["tree"], remove=True)
+        if stage:
+            stage.rmdir()
+        (record / "journal").unlink()
+        sync_dir(record)
+        return dict(report(j), phase="removed", protected=changed)
+
+
 def existing(binary, command, parser, args):
     if command == "workspaces":
         opts = parser.parse_args(args)
@@ -340,6 +440,16 @@ def existing(binary, command, parser, args):
                 show(row, False)
         return
     parser.add_argument("id")
+    if command == "clean":
+        parser.add_argument("--dry-run", action="store_true")
+        parser.add_argument("--force", action="store_true")
+        opts = parser.parse_args(args)
+        record = record_path(opts.id)
+        require(record.is_dir() and os.path.lexists(record / "journal"), "unknown workspace")
+        identity(record, True)
+        with lock(record / "lock"):
+            show(cleanup(record, load(record), opts), opts.json)
+        return
     parser.add_argument("-j", "--jobs", type=int, default=4)
     opts = parser.parse_args(args)
     if not 1 <= opts.jobs <= 64:
