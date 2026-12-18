@@ -54,7 +54,7 @@ inspectFile root rel = do
           else do
             ensure (isRegularFile st) ("special file: " ++ rel)
             fileHash p
-  pure (toJSON (rel, fromIntegral (fileMode st .&. 0o177777) :: Int, value))
+  pure (toJSON (rel, fromIntegral (fileMode st .&. (if isDirectory st then 0o170000 else 0o170777)) :: Int, value))
 
 treeHash :: FilePath -> [FilePath] -> IO String
 treeHash root names = sha . canonical . toJSON <$> mapM (inspectFile root) names

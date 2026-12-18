@@ -8,6 +8,7 @@ import System.FilePath
 import System.Posix.Files
 import qualified Yolo.Fingerprint as F
 import qualified Yolo.Local as Local
+import qualified Yolo.Snapshot as Snapshot
 import Yolo.Storage
 import qualified Yolo.Workspace as W
 
@@ -54,6 +55,11 @@ tests = do
     createDirectory (base </> "code")
     let change = writeFile (base </> "code/file")
     change "one"
+    let copyRoot = base </> "copy"
+    createDirectory copyRoot
+    Snapshot.copySources (base </> "code") copyRoot ["file"]
+    writeFile (copyRoot </> "file") "snapshot"
+    "one" <- readFile (base </> "code/file")
     Just x <- F.fingerprint <$> measure
     writeFile (base </> "code/cache") "ignored"
     Just y <- F.fingerprint <$> measure

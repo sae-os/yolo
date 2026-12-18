@@ -8,6 +8,7 @@ import System.IO.Error (catchIOError)
 import System.Posix.Files (setFileCreationMask)
 import Yolo.CLI (run)
 import Yolo.Runner (historyCommand, preview, runCommand)
+import qualified Yolo.Snapshot as Snapshot
 import Yolo.Storage (stop)
 import Yolo.Workspace (workspace)
 
@@ -19,6 +20,7 @@ main = do
   let dispatch = case args of
         cmd : rest | elem cmd ["runs", "report", "logs"] -> historyCommand cmd rest
         "plan" : rest | elem "--local" rest -> preview rest
+        "clean" : rest | elem "--snapshot" rest -> Snapshot.clean (filter (/= "--snapshot") rest)
         "run" : rest -> runCommand rest
         cmd : rest | cmd `elem` ["prepare", "resume", "workspaces", "clean"] -> workspace cmd rest
         _ -> run (showVersion version) args
