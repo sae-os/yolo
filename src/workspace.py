@@ -1,5 +1,8 @@
 """Local workspace operations. Plan decoding always goes through Yolo.Saved."""
 import json
+import argparse
+import ctypes
+import errno
 import fcntl
 import os
 import stat
@@ -227,3 +230,108 @@ def materialize(record, j, tree, plan, jobs):
         run(tree, "mess", "sync", "--json", "-j", str(jobs))
         save(record, j, "verifying")
     verify(tree, plan)
+
+
+def publish(src, dst):
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise Failure("renameat2 required", 4)
+    if rename(-100, os.fsencode(src), -100, os.fsencode(dst), 1):
+        code = ctypes.get_errno()
+        if code == errno.EEXIST:
+            raise Failure("destination already exists")
+        raise OSError(code, os.strerror(code))
+    sync_dir(dst.parent)
+    sync_dir(src.parent)
+
+
+def destination(path):
+    target = Path(os.path.abspath(path))
+    require(target.name not in ("", ".git", ".mess") and not os.path.lexists(target),
+            "destination must be absent")
+    identity(target.parent)
+    for parent in target.parents:
+        require(parent != registry() and parent.name not in (".git", ".mess")
+                and not any(os.path.lexists(parent / name) for name in (".git", ".mess")),
+                "destination overlaps a workspace")
+    return target
+
+
+def report(j):
+    return dict(schema=1, id=j["id"], phase=j["phase"], path=j["path"],
+                distribution=j["distribution"], plan_sha256=j["plan_sha256"],
+                execution_sha256=j["execution_sha256"],
+                ownership="contributor" if j["phase"] == "handoff" else "managed" if j["managed"] else "staging")
+
+
+def show(result, machine):
+    if machine:
+        print(json.dumps(result, sort_keys=True))
+    else:
+        print("  ".join(f"{k}={v}" for k, v in result.items() if k != "schema"))
+
+
+def stage_path(record, j):
+    target = Path(j["path"])
+    require(identity(target.parent) == j["parent"])
+    stage = target.parent / (".yolo-" + record.name)
+    require(identity(stage, True) == j["stage"])
+    return stage
+
+
+def complete(record, j, plan, jobs):
+    stage = stage_path(record, j)
+    tree = stage / "tree"
+    target = Path(j["path"])
+    materialize(record, j, tree, plan, jobs)
+    with lock(tree / ".mess/operation.lock", True):
+        require(identity(tree) == j["tree"] and stage_path(record, j) == stage)
+        if not j["managed"]:
+            destination(target)
+        save(record, j, "publishing")
+        publish(tree, target)
+    finish(record, j, stage)
+
+
+def finish(record, j, stage):
+    require(identity(Path(j["path"])) == j["tree"])
+    if os.path.lexists(stage):
+        require(stage_path(record, j) == stage)
+        stage.rmdir()
+    save(record, j, "ready" if j["managed"] else "handoff")
+    if not j["managed"]:
+        (record / "journal").unlink()
+        sync_dir(record)
+
+
+def main(binary, command, args):
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(prog="yolo " + command, allow_abbrev=False)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("-j", "--jobs", type=int, default=4)
+    parser.add_argument("--plan")
+    parser.add_argument("--trust-plan", action="store_true")
+    parser.add_argument("--dest")
+    opts, rest = parser.parse_known_args(args)
+    if not 1 <= opts.jobs <= 64:
+        parser.error("jobs must be between 1 and 64")
+    raw = plan_input(binary, rest, opts.plan, opts.trust_plan)
+    dest = destination(opts.dest) if opts.dest is not None else None
+    record = record_path(str(uuid.uuid4()))
+    record.mkdir(0o700)
+    sync_dir(record.parent)
+    with lock(record / "lock"):
+        j = register(record, raw, dest, opts.plan is not None)
+        print("Preparing", record.name, file=sys.stderr)
+        complete(record, j, json.loads(raw), opts.jobs)
+        show(report(j), opts.json)
+
+
+if __name__ == "__main__":
+    try:
+        main(*sys.argv[1:3], sys.argv[3:])
+    except Failure as error:
+        sys.exit(print(error, file=sys.stderr) or error.code)
+    except (OSError, ValueError, KeyError, TypeError, KeyboardInterrupt) as error:
+        print("workspace operation failed:", error, file=sys.stderr)
+        sys.exit(4)

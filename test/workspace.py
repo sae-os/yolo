@@ -8,6 +8,17 @@ api = runpy.run_path("src/workspace.py")
 
 
 class Tests(unittest.TestCase):
+    def test_publish(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d)/"src", Path(d)/"dst"
+            src.mkdir()
+            dst.mkdir()
+            with self.assertRaises(api["Failure"]):
+                api["publish"](src, dst)
+            dst.rmdir()
+            api["publish"](src, dst)
+            self.assertTrue(dst.is_dir())
+
     def test_overrides(self):
         p = dict(id="x", remote="https://host/a", commit="a"*40)
         plan = dict(execution=dict(projects=[p]), baseline=dict(x=p.copy()))
