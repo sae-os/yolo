@@ -7,7 +7,7 @@
       eachSystem = f: nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
         system: f nixpkgs.legacyPackages.${system}
       );
-      tools = pkgs: with pkgs; [ ghc cabal-install gnumake reuse ];
+      tools = pkgs: with pkgs; [ (ghc.withPackages (p: [ p.QuickCheck p.aeson ])) haskellPackages.fourmolu cabal-install gnumake reuse ];
     in {
       packages = eachSystem (pkgs: {
         default = pkgs.stdenv.mkDerivation {
@@ -17,7 +17,7 @@
           nativeBuildInputs = tools pkgs;
           preBuild = "export HOME=$TMPDIR; reuse lint";
           doCheck = true;
-          checkTarget = "test";
+          checkTarget = "test fmt-check";
           installPhase = ''
             install -Dm755 "$(cabal --config-file=/dev/null list-bin exe:yolo)" "$out/bin/yolo"
           '';

@@ -1,7 +1,7 @@
 version = 1
 
 [[annotations]]
-path = [".github/**", "Makefile", "app/**", "yolo.cabal", "README.md", ".gitignore", "flake.nix", "flake.lock"]
+path = [".github/**", "Makefile", "app/**", "src/**", "test/**", "fourmolu.yaml", "examples/**", "docs/**", "yolo.cabal", "README.md", ".gitignore", "flake.nix", "flake.lock"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sreehari Anil"
 SPDX-License-Identifier = "AGPL-3.0-only"
