@@ -76,7 +76,7 @@ explicit root skip rel
 utf :: B.ByteString -> IO String
 utf b = either (const (stop 3 "non UTF-8 Git path")) (pure . T.unpack) (E.decodeUtf8' b)
 
-repoView :: FilePath -> [FilePath] -> (FilePath -> Bool) -> FilePath -> IO (Value, [FilePath], [FilePath])
+repoView :: FilePath -> [FilePath] -> (FilePath -> Bool) -> FilePath -> IO (Value, [FilePath])
 repoView root repos skip prefix = do
   let dirPath = root </> prefix
       git args = W.git dirPath (["-c", "core.untrackedCache=false"] ++ args)
@@ -97,7 +97,7 @@ repoView root repos skip prefix = do
       changed = filter owns (map resolve changes)
   ensure (all (\(_, v) -> not ("160000 " `isPrefixOf` v)) entries) "unmanaged submodule"
   let evidence = object ["path" .= prefix, "head" .= oid, "branch" .= branch, "index_sha256" .= sha (canonical (toJSON entries)), "changed_paths" .= sort changed]
-  pure (evidence, map fst entries ++ changed, changed)
+  pure (evidence, map fst entries ++ changed)
 
 observe :: Bool -> Source -> Bool -> IO View
 observe snapshot src unlocked = do
@@ -110,8 +110,7 @@ observe snapshot src unlocked = do
   let repos = if mode src == Plain then [] else "" : sort paths
   observations <- mapM (repoView root repos skip) repos
   extras <- concat <$> mapM (explicit root skip) inc
-  let allPaths = S.toAscList (S.fromList (cfg : extras ++ concat [xs | (_, xs, _) <- observations]))
-      dirty = S.fromList (cfg : extras ++ concat [xs | (_, _, xs) <- observations])
+  let allPaths = S.toAscList (S.fromList (cfg : extras ++ concat [xs | (_, xs) <- observations]))
   current <- filterM (exists . (root </>)) allPaths
   forM_ current $ \p -> do
     void (identity (takeDirectory (root </> p)))
@@ -121,8 +120,8 @@ observe snapshot src unlocked = do
       when snapshot $ do
         link <- readSymbolicLink (root </> p)
         ensure (notElem ".." (splitDirectories link)) ("unsafe snapshot link: " ++ p)
-  let hashed = filter (flip S.member dirty) current
-  digest <- treeHash root hashed
-  let meta = object ["kind" .= show (mode src), "lockfile" .= lockState, "projects" .= rows, "repositories" .= [o | (o, _, _) <- observations], "include" .= inc, "exclude" .= exc, "content_sha256" .= digest, "missing" .= S.toAscList (S.difference (S.fromList allPaths) (S.fromList current))]
+  -- Git index flags and clean filters can conceal working bytes.
+  digest <- treeHash root current
+  let meta = object ["kind" .= show (mode src), "lockfile" .= lockState, "projects" .= rows, "repositories" .= [o | (o, _) <- observations], "include" .= inc, "exclude" .= exc, "content_sha256" .= digest, "missing" .= S.toAscList (S.difference (S.fromList allPaths) (S.fromList current))]
       result = if null inc && mode src == Plain then Nothing else Just (sha (canonical meta))
   pure (View result current meta)

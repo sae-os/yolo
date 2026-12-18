@@ -182,6 +182,14 @@ main = do
       writeFile "file" "staged"
       void (gitCmd ["add", "file"])
       let previewHash = yolo ["plan", "--local"] >>= flip str "source_sha256"
+      forM_ ["assume-unchanged", "skip-worktree"] $ \flag -> do
+        void (gitCmd ["update-index", "--" ++ flag, "file"])
+        beforeEdit <- previewHash
+        writeFile "file" "hidden"
+        afterEdit <- previewHash
+        unless (beforeEdit /= afterEdit) (fail flag)
+        writeFile "file" "staged"
+        void (gitCmd ["update-index", "--no-" ++ flag, "file"])
       stagedHash <- previewHash
       writeFile "file" "working\n"
       workingHash <- previewHash
