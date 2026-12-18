@@ -39,7 +39,7 @@ tests = do
     )
     [("", "E051"), ("(", "E050"), (")", "E052"), ("() x", "E053"), ("\"a", "E006"), ("\"\\z\"", "E007"), (";\0", "E002"), (";\255", "E003")]
   case parse "(yolo (format 1) (suite \"a\" (command \"make\" \"\" \"a b\")))" >>= decode of
-    Right (d1 :| []) | argumentTexts d1 == ["", "a b"] -> pure ()
+    Right (_, d1 :| []) | argumentTexts d1 == ["", "a b"] -> pure ()
     other -> fail (show other)
   mapM_
     ( \(input, c) -> case parse input >>= decode of

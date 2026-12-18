@@ -1,4 +1,4 @@
-module Yolo.Validate (Config, configSuites, configFormat, Suite, suiteName, suiteCommand, SuiteName, unName, Command, executable, arguments, Executable, unExecutable, loadConfig, validate) where
+module Yolo.Validate (Config, configInputs, configSuites, configFormat, Suite, suiteName, suiteCommand, SuiteName, unName, Command, executable, arguments, Executable, unExecutable, loadConfig, validate) where
 
 import Data.ByteString (ByteString)
 import Data.Char (isAsciiLower, isControl, isSpace)
@@ -16,17 +16,17 @@ newtype SuiteName = SuiteName {unName :: Text} deriving (Eq, Ord, Show)
 newtype Executable = Executable {unExecutable :: Text} deriving (Eq, Show)
 data Command = Command {executable :: Executable, arguments :: [Text]} deriving (Eq, Show)
 data Suite = Suite {suiteName :: SuiteName, suiteCommand :: Command} deriving (Eq, Show)
-data Config = Config {configFormat :: Int, configSuites :: NonEmpty Suite} deriving (Eq, Show)
+data Config = Config {configFormat :: Int, configInputs :: Inputs, configSuites :: NonEmpty Suite} deriving (Eq, Show)
 
 loadConfig :: ByteString -> Either (NonEmpty Diagnostic) Config
 loadConfig input = case parse input >>= decode of
   Left d -> Left (d :| [])
-  Right ds -> validate ds
+  Right (paths, ds) -> (\cfg -> cfg{configInputs = paths}) <$> validate ds
 
 validate :: NonEmpty Declaration -> Either (NonEmpty Diagnostic) Config
 validate ds = case inspect M.empty (NE.toList ds) of
   e : es -> Left (e :| es)
-  [] -> Right (Config 1 (fmap convert ds))
+  [] -> Right (Config 1 (Inputs [] []) (fmap convert ds))
  where
   convert d = Suite (SuiteName (nameText d)) (Command (Executable (executableText d)) (argumentTexts d))
   inspect _ [] = []
