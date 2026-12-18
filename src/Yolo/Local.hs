@@ -31,15 +31,20 @@ discover file = do
   pure (Source base cfg (if isMess then Mess else if isGit then Git else Plain) c)
 
 -- Separate the read lock used by MESS status from YOLO's execution lock.
-withLocalLock :: Source -> IO a -> IO a
-withLocalLock s action = do
+withLocalLock :: Bool -> Source -> IO a -> IO a
+withLocalLock preview s action = do
   i <- identity (rootPath s)
-  reg <- registry
+  reg <- if preview then registryPath else registry
   let key = show (fst i) ++ "-" ++ show (snd i)
-  withLock False (reg </> ("local-" ++ key)) $ \check -> do
+      file = reg </> ("local-" ++ key)
+      operation = rootPath s </> ".mess/operation.lock"
+  present <- exists file
+  reader <- exists operation
+  let lock k = if preview && not present then k (pure ()) else private reg >> withLock False file k
+  lock $ \check -> do
     matches (identity (rootPath s)) i
     let run = action <* check
-    if mode s == Mess then withReader (rootPath s </> ".mess/operation.lock") run else run
+    if mode s == Mess && (reader || not preview) then withReader operation run else run
 
 inventory :: Source -> Bool -> IO (String, [Object])
 inventory s unlocked

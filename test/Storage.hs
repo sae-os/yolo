@@ -49,7 +49,7 @@ tests = do
       Left (ExitFailure 5) <- try (withLock False (base </> "lock") id)
       check
     let cfg = base </> "yolo.sexp"
-        measure = Local.discover (Just cfg) >>= flip F.observe False
+        measure = Local.discover (Just cfg) >>= flip (F.observe False) False
     Nothing <- F.fingerprint <$> measure
     writeFile cfg "(yolo (format 1)(inputs (include \"code\")(exclude \"code/cache\"))(suite \"test\" (command \"true\")))"
     createDirectory (base </> "code")
@@ -66,6 +66,10 @@ tests = do
     change "two"
     Just z <- F.fingerprint <$> measure
     unless (x == y && y /= z) (fail "local input hash")
+    createSymbolicLink "../yolo.sexp" (base </> "code/link")
+    void measure
+    source <- Local.discover (Just cfg)
+    Left (ExitFailure 3) <- try (F.observe True source False)
     createSymbolicLink "/tmp" (base </> "code/escape")
     Left (ExitFailure 3) <- try measure
     pure ()

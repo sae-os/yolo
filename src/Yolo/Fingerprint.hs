@@ -99,8 +99,8 @@ repoView root repos skip prefix = do
   let evidence = object ["path" .= prefix, "head" .= oid, "branch" .= branch, "index_sha256" .= sha (canonical (toJSON entries)), "changed_paths" .= sort changed]
   pure (evidence, map fst entries ++ changed, changed)
 
-observe :: Source -> Bool -> IO View
-observe src unlocked = do
+observe :: Bool -> Source -> Bool -> IO View
+observe snapshot src unlocked = do
   (lockState, rows) <- inventory src unlocked
   let root = rootPath src
       Inputs inc exc = V.configInputs (config src)
@@ -116,7 +116,11 @@ observe src unlocked = do
   forM_ current $ \p -> do
     void (identity (takeDirectory (root </> p)))
     st <- getSymbolicLinkStatus (root </> p)
-    when (isSymbolicLink st) (void (inspectFile root p))
+    when (isSymbolicLink st) $ do
+      void (inspectFile root p)
+      when snapshot $ do
+        link <- readSymbolicLink (root </> p)
+        ensure (notElem ".." (splitDirectories link)) ("unsafe snapshot link: " ++ p)
   let hashed = filter (flip S.member dirty) current
   digest <- treeHash root hashed
   let meta = object ["kind" .= show (mode src), "lockfile" .= lockState, "projects" .= rows, "repositories" .= [o | (o, _, _) <- observations], "include" .= inc, "exclude" .= exc, "content_sha256" .= digest, "missing" .= S.toAscList (S.difference (S.fromList allPaths) (S.fromList current))]

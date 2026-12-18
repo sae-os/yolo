@@ -60,14 +60,18 @@ private p = do
 matches :: IO Identity -> Identity -> IO ()
 matches act expected = act >>= \actual -> ensure (actual == expected) "workspace identity changed"
 
-registry :: IO FilePath
-registry = do
+registryPath :: IO FilePath
+registryPath = do
   x <- lookupEnv "XDG_DATA_HOME"
   base <- case x of
     Just s | s /= "" -> pure s
     _ -> (</> ".local/share") <$> getHomeDirectory
   ensure (isAbsolute base) "relative XDG_DATA_HOME"
-  let root = base </> "yolo"
+  pure (base </> "yolo")
+
+registry :: IO FilePath
+registry = do
+  root <- registryPath
   createDirectoryIfMissing True root
   root <$ private root
 

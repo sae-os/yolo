@@ -232,15 +232,19 @@ inspectResult action =
  where
   warn reason = hPutStrLn stderr ("warning: post-run inspection failed: " ++ reason) >> pure Nothing
 
+checkLocation :: FilePath -> IO ()
+checkLocation root = do
+  reg <- registryPath >>= canonicalizePath
+  ensure (not (F.under root reg)) "set XDG_DATA_HOME outside the source tree"
+
 runLocal :: Policy -> [String] -> IO ()
 runLocal opts args = do
   (src, unlocked, copy) <- localArgs args
   let root = L.rootPath src
   selected <- localSelection opts src
-  reg <- registry
-  ensure (not (F.under root reg)) "set XDG_DATA_HOME outside the source tree"
-  L.withLocalLock src $ do
-    before <- F.observe src unlocked
+  checkLocation root
+  L.withLocalLock False src $ do
+    before <- F.observe copy src unlocked
     when (copy && isNothing (F.fingerprint before)) (stop 2 "plain snapshots require declared inputs")
     rid <- uuid
     let meta = K.fromList [("local", Bool True), ("reproducible", Bool False), ("snapshot", Bool copy), ("inventory", F.details before), ("source_sha256", toJSON (F.fingerprint before)), ("commands", toJSON selected)]
@@ -248,13 +252,13 @@ runLocal opts args = do
           checked <- L.discover (Just (L.configPath src))
           ensure (L.config checked == L.config src && L.mode checked == L.mode src) "configuration changed"
           when copy $ do
-            captured <- F.observe src unlocked
+            captured <- F.observe copy src unlocked
             ensure (F.fingerprint captured == F.fingerprint before && F.files captured == F.files before) "source changed during capture"
           initialCopy <- if copy then Just <$> identity target else pure Nothing
           let measure = traverse (scan False target) initialCopy
           start <- measure
           let compareInputs state = do
-                after <- join <$> inspectResult (F.fingerprint <$> F.observe src unlocked)
+                after <- join <$> inspectResult (F.fingerprint <$> F.observe copy src unlocked)
                 end <- join <$> inspectResult measure
                 pure $
                   K.fromList $
@@ -353,6 +357,7 @@ preview args
       (opts, _, rest) <- options ("--trust-execution" : args)
       (src, unlocked, copy) <- localArgs rest
       selected <- localSelection opts src
-      view <- F.observe src unlocked
+      checkLocation (L.rootPath src)
+      view <- L.withLocalLock True src (F.observe copy src unlocked)
       when (copy && isNothing (F.fingerprint view)) (stop 2 "plain snapshots require declared inputs")
       emit (machine opts) (K.fromList [("schema", Number 1), ("local", Bool True), ("root", toJSON (L.rootPath src)), ("snapshot", Bool copy), ("suites", toJSON selected), ("inventory", F.details view), ("source_sha256", toJSON (F.fingerprint view)), ("files", toJSON (F.files view))])
