@@ -156,4 +156,25 @@ main = do
     reject 3 ["clean", pidKey, "--force"]
     "fork" <- readFile "publish/src/child/file"
     [] <- yolo ["workspaces"] >>= flip get "workspaces" :: IO [Object]
+    createDirectory "plain"
+    withCurrentDirectory "plain" $ do
+      writeFile "yolo.sexp" "(yolo (format 1)(inputs (include \"input\"))(suite \"modify\" (command \"sh\" \"-c\" \"echo edited >input\"))(suite \"bad\" (command \"false\")))"
+      writeFile "input" "one"
+      let localRun = ["run", "--trust-execution", "--suite", "modify"]
+      snap <- yolo (localRun ++ ["--snapshot"])
+      False <- get snap "inputs_changed"
+      True <- get snap "snapshot_changed"
+      "one" <- readFile "input"
+      changed <- yolo localRun
+      True <- get changed "inputs_changed"
+      failed <- invoke 1 "yolo" ["run", "--snapshot", "--trust-execution", "--suite", "bad", "--json"] >>= either fail pure . eitherDecodeStrict' . B.pack
+      path <- str failed "snapshot_path"
+      runId <- str failed "id"
+      writeFile (path </> "input") "save"
+      let clean = ["clean", "--snapshot", runId]
+      reject 3 clean
+      "save" <- readFile (path </> "input")
+      void (invoke 0 "yolo" (clean ++ ["--force"]))
+      False <- doesDirectoryExist path
+      pure ()
     putStrLn "Offline lifecycle passed"

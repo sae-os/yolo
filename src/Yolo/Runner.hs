@@ -80,6 +80,14 @@ summary o = do
 display :: Bool -> Object -> IO ()
 display True o = C.putStrLn (canonical (Object o))
 display False o = do
+  forM_ [("inputs_changed", "Source"), ("snapshot_changed", "Snapshot")] $ \(k, n) ->
+    forM_ (K.lookup k o) $ \v ->
+      putStrLn
+        ( n ++ case v of
+            Bool True -> " inputs changed"
+            Bool False -> " inputs unchanged"
+            _ -> " comparison unavailable"
+        )
   summary o
   rows <- get o "suites" :: IO [Object]
   forM_ rows $ \row -> do
@@ -216,6 +224,14 @@ runCommand args = do
       executeManaged opts (wid j)
     Nothing -> runLocal opts remaining
 
+-- Secondary inspection failures must not replace the suite outcome.
+inspectResult :: IO a -> IO (Maybe a)
+inspectResult action =
+  (Just <$> action)
+    `catches` [Handler (\(e :: IOException) -> warn (displayException e)), Handler (\(e :: ExitCode) -> warn (show e))]
+ where
+  warn reason = hPutStrLn stderr ("warning: post-run inspection failed: " ++ reason) >> pure Nothing
+
 runLocal :: Policy -> [String] -> IO ()
 runLocal opts args = do
   (src, unlocked, copy) <- localArgs args
@@ -234,12 +250,23 @@ runLocal opts args = do
           when copy $ do
             captured <- F.observe src unlocked
             ensure (F.fingerprint captured == F.fingerprint before && F.files captured == F.files before) "source changed during capture"
-          let context = RunContext target root meta (const (pure K.empty))
+          initialCopy <- if copy then Just <$> identity target else pure Nothing
+          let measure = traverse (scan False target) initialCopy
+          start <- measure
+          let compareInputs state = do
+                after <- join <$> inspectResult (F.fingerprint <$> F.observe src unlocked)
+                end <- join <$> inspectResult measure
+                pure $
+                  K.fromList $
+                    [("inputs_changed", toJSON ((/=) <$> F.fingerprint before <*> after)), ("source_after_sha256", toJSON after)]
+                      ++ [("snapshot_changed", toJSON ((/=) <$> start <*> end)) | copy]
+                      ++ [("snapshot_path", toJSON target) | copy && state /= "passed"]
+              context = RunContext target root meta compareInputs
           runSuites opts rid context False selected
     if copy
       then Snapshot.withSnapshot rid root (F.files before) $ \target -> do
-        perform target `onException` Snapshot.finalize target False
-        Snapshot.finalize target True
+        perform target `onException` void (inspectResult (Snapshot.finalize target False))
+        void (inspectResult (Snapshot.finalize target True))
       else perform root
 
 -- A running report with no live writer is evidence of an interrupted run.
