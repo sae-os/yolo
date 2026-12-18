@@ -88,7 +88,7 @@ def lock(path, mess=False, removing=False):
             (fcntl.lockf if mess else fcntl.flock)(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Failure("workspace busy", 5)
-        yield
+        yield st
         if not removing:
             require(os.path.samestat(st, path.lstat()))
     finally:
@@ -115,7 +115,8 @@ def record_path(key):
 
 def save(record, j, phase):
     j["phase"] = phase
-    write(record / "journal", json.dumps(j, sort_keys=True).encode())
+    payload = json.dumps(j, sort_keys=True).encode()
+    write(record / "journal", hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload)
 
 
 def register(record, raw, dest, imported):
@@ -141,7 +142,9 @@ def register(record, raw, dest, imported):
 
 def load(record):
     current = identity(record, True)
-    j = json.loads(read(record / "journal"))
+    checksum, payload = read(record / "journal").split(b"\n", 1)
+    require(checksum == hashlib.sha256(payload).hexdigest().encode(), "damaged workspace journal")
+    j = json.loads(payload)
     require(j["schema"] == 1 and j["record"] == current and j["id"] == record.name)
     target = Path(j["path"])
     require(target.is_absolute() and identity(target.parent) == j["parent"])
@@ -189,6 +192,7 @@ def repository(path, expected):
 def baseline(tree, plan):
     distribution = plan["execution"]["distribution"]
     repository(tree, distribution)
+    require(not git(tree, "status", "--porcelain=v1", "-uno"), "distribution checkout changed")
     identity(tree / ".mess")
     for name in ("manifest.sexp", "manifest.lock"):
         require(read(tree / name) == git(tree, "show", "HEAD:" + name), "changed distribution inputs")
@@ -214,6 +218,8 @@ def verify(tree, plan):
 
 def materialize(record, j, tree, plan, jobs):
     if j["phase"] == "initializing":
+        if j["tree"] is not None:
+            require(identity(tree) == j["tree"])
         if not os.path.lexists(tree):
             d = j["distribution"]
             args = ["mess", "init", "--commit", d["commit"]]
@@ -222,8 +228,11 @@ def materialize(record, j, tree, plan, jobs):
                 write(record / "overrides", data)
                 args += ["--overrides", str(record / "overrides")]
             run(tree.parent, *args, d["remote"], str(tree))
-        baseline(tree, plan)
+        elif j["tree"] is None:
+            baseline(tree, plan)
         j["tree"] = identity(tree)
+        save(record, j, "initializing")
+        baseline(tree, plan)
         save(record, j, "syncing")
     require(identity(tree) == j["tree"])
     if j["phase"] == "syncing":
@@ -284,8 +293,10 @@ def complete(record, j, plan, jobs):
     stage = stage_path(record, j)
     tree = stage / "tree"
     target = Path(j["path"])
+    require(not os.path.lexists(target), "destination occupied")
     materialize(record, j, tree, plan, jobs)
-    with lock(tree / ".mess/operation.lock", True):
+    require(set(os.listdir(stage)) == {"tree"}, "unexpected staging content")
+    with lock(tree / ".mess/operation.lock", True, removing=True) as held:
         require(identity(tree) == j["tree"] and stage_path(record, j) == stage)
         if not j["managed"]:
             destination(target)
@@ -293,8 +304,17 @@ def complete(record, j, plan, jobs):
         require(j.get("initial", fingerprint) == fingerprint, "staged checkout changed")
         j["initial"] = fingerprint
         save(record, j, "publishing")
+        require(os.path.samestat(held, (tree / ".mess/operation.lock").lstat()))
         publish(tree, target)
     finish(record, j, stage)
+
+
+def retire(record):
+    (record / "journal").unlink()
+    sync_dir(record)
+    for name in ("plan.json", "overrides"):
+        (record / name).unlink(missing_ok=True)
+    sync_dir(record)
 
 
 def finish(record, j, stage):
@@ -304,8 +324,7 @@ def finish(record, j, stage):
         stage.rmdir()
     save(record, j, "ready" if j["managed"] else "handoff")
     if not j["managed"]:
-        (record / "journal").unlink()
-        sync_dir(record)
+        retire(record)
 
 
 def resume(binary, record, j, jobs):
@@ -316,7 +335,7 @@ def resume(binary, record, j, jobs):
             all(plan[k] == j[k] for k in ("plan_sha256", "execution_sha256")))
     target = Path(j["path"])
     stage = target.parent / (".yolo-" + record.name)
-    if j["phase"] == "publishing" and os.path.lexists(target):
+    if j["phase"] in ("publishing", "handoff") and os.path.lexists(target):
         require(not os.path.lexists(stage / "tree"))
         finish(record, j, stage)
         return
@@ -326,6 +345,7 @@ def resume(binary, record, j, jobs):
         j["stage"] = identity(stage, True)
         save(record, j, "initializing")
     require(j["phase"] in ("initializing", "syncing", "verifying", "publishing"))
+    j["recovered"] = True
     complete(record, j, plan, jobs)
 
 
@@ -359,6 +379,8 @@ def scan(path, expected, remove=False):
             if prefix[-1:] == (".git",):
                 require(name not in ("worktrees", "commondir", "gitdir"), "linked worktree")
             digest.update(repr((rel, st.st_mode)).encode())
+            if rel == (".mess", "operation.lock"):
+                require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_size == 0)
             if folder:
                 with directory(name, fd) as child:
                     walk(child, rel)
@@ -396,6 +418,11 @@ def scan(path, expected, remove=False):
 def cleanup(record, j, opts):
     target = Path(j["path"])
     published = j["managed"] and j["phase"] in ("publishing", "ready", "cleaning") and os.path.lexists(target)
+    if j["phase"] == "cleaning" and not os.path.lexists(target if j["managed"] else target.parent / (".yolo-" + record.name)):
+        require(not os.path.lexists(target.parent / (".yolo-" + record.name)), "inspect interrupted staging")
+        if not opts.dry_run:
+            retire(record)
+        return dict(report(j), phase="removed")
     stage = None if published else stage_path(record, j)
     tree = target if published else stage / "tree"
     require(j["managed"] or tree != target)
@@ -405,10 +432,10 @@ def cleanup(record, j, opts):
     if present:
         require(identity(tree) == j["tree"], "unverified checkout")
         identity(tree / ".mess")
-    with lock(tree / ".mess/operation.lock", True, removing=True) if present else nullcontext():
-        changed = present and scan(tree, j["tree"]) != j.get("initial")
+    with lock(tree / ".mess/operation.lock", True, removing=True) if present else nullcontext() as held:
+        changed = present and (scan(tree, j["tree"]) != j.get("initial") or j.get("recovered", False))
         if changed:
-            print("Checkout or Git metadata changed or incomplete. Local work may be lost.", file=sys.stderr)
+            print("Checkout recovered, changed or incomplete. Local work may be lost.", file=sys.stderr)
         if opts.dry_run:
             return dict(report(j), protected=changed, dry_run=True)
         require(not changed or opts.force, "preserve local changes or use --force")
@@ -417,11 +444,11 @@ def cleanup(record, j, opts):
             stage_path(record, j)
         save(record, j, "cleaning")
         if present:
+            require(os.path.samestat(held, (tree / ".mess/operation.lock").lstat()))
             scan(tree, j["tree"], remove=True)
         if stage:
             stage.rmdir()
-        (record / "journal").unlink()
-        sync_dir(record)
+        retire(record)
         return dict(report(j), phase="removed", protected=changed)
 
 
@@ -470,6 +497,8 @@ def main(binary, command, args):
     if command != "prepare":
         return existing(binary, command, parser, args)
     parser.add_argument("-j", "--jobs", type=int, default=4)
+    if any(args.count(k) > 1 for k in ("--plan", "--trust-plan", "--dest", "--json")):
+        parser.error("duplicate option")
     parser.add_argument("--plan")
     parser.add_argument("--trust-plan", action="store_true")
     parser.add_argument("--dest")
@@ -477,6 +506,8 @@ def main(binary, command, args):
     if not 1 <= opts.jobs <= 64:
         parser.error("jobs must be between 1 and 64")
     raw = plan_input(binary, rest, opts.plan, opts.trust_plan)
+    if len(raw) > 16777216:
+        raise Failure("plan too large for recovery", 2)
     dest = destination(opts.dest) if opts.dest is not None else None
     record = record_path(str(uuid.uuid4()))
     record.mkdir(0o700)

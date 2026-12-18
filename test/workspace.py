@@ -8,6 +8,16 @@ api = runpy.run_path("src/workspace.py")
 
 
 class Tests(unittest.TestCase):
+    def test_journal(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            raw = json.dumps(dict(execution=dict(distribution={}), plan_sha256="p", execution_sha256="e")).encode()
+            api["register"](root, raw, None, True)
+            journal = root / "journal"
+            journal.write_bytes(journal.read_bytes().replace(b"initializing", b"ready"))
+            with self.assertRaises(api["Failure"]):
+                api["load"](root)
+
     def test_scan(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve()

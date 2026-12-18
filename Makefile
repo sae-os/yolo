@@ -34,3 +34,7 @@ clean:
 help:
 	@echo 'build | run ARGS="..." | test | test-unit | test-property | test-integration'
 	@echo 'check | fmt | fmt-check | lint | clean'
+
+.PHONY: test-lifecycle
+test-lifecycle: build
+	PATH="$$(dirname "$$($(CABAL) list-bin exe:yolo)"):$$PATH" python3 test/lifecycle.py
