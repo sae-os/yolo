@@ -1,5 +1,11 @@
 module Planning where
 
+import qualified Data.Set as S
+import qualified Data.Text as T
+import Property (check)
+import Yolo.Graph
+import Yolo.Span
+
 import Data.Either (isLeft, isRight)
 import Yolo.Changes
 import Yolo.Parser
@@ -17,3 +23,14 @@ tests = do
   unless (M.size ps == 3 && not (validRemote "https://u:p@host/x") && validRemote "ssh://git@host:22/x") (fail "listing")
   let decodeOne b = parse b >>= decodeChanges (Baseline "SaeOS" ps)
   unless (isRight (decodeOne "(integration (format 1)(change \"x\" (project \"system\")(commit \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\")))") && isLeft (decodeOne "(integration (format 1)(change \"x\"))")) (fail "change decoding")
+  let node ds ts = Change (point origin) "system" "https://host/x" (T.replicate 40 "a") ds ts
+      pair = M.fromList [("a", node (S.singleton "b") (S.singleton "b")), ("b", node (S.singleton "a") mempty)]
+  unless (isLeft (select pair (S.singleton "a"))) (fail "cycle")
+  check $ \raw ->
+    let names = map (T.pack . show) [0 .. length (raw :: [Bool])]
+        rows = zipWith3 (\a b dep -> (a, if dep then node (S.singleton b) mempty else node mempty (S.singleton b))) names (drop 1 names) raw ++ [(last names, node mempty mempty)]
+        graph = M.fromList rows
+        result = select graph (S.singleton "0")
+     in case result of
+          Left _ -> False
+          Right xs -> let positions = M.fromList (zip xs [0 :: Int ..]) in length xs == length names && all (\(n, c) -> all (\p -> M.lookup p positions < M.lookup n positions) (requires c)) rows && result == select (M.fromList (reverse rows)) (M.keysSet graph)
