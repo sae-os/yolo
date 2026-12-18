@@ -144,3 +144,86 @@ def load(record):
     require(j["managed"] == (target == record / "tree"))
     require(hashlib.sha256(read(record / "plan.json")).hexdigest() == j["snapshot"])
     return j
+
+
+def run(root, *args):
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("GIT_") or k in {"GIT_SSH_COMMAND", "GIT_SSH", "GIT_ASKPASS"}}
+    env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0")
+    proc = subprocess.run(args, cwd=root, env=env, stdout=subprocess.PIPE)
+    if proc.returncode:
+        code = proc.returncode if args[0] == "mess" and 1 <= proc.returncode <= 5 else 4
+        raise Failure(f"{args[0]} {args[1]} failed: {proc.stdout[:1024]!r}", code)
+    return proc.stdout
+
+
+def git(root, *args):
+    return run(root, "git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args)
+
+
+def overlay(plan):
+    rows = []
+    for p in plan["execution"]["projects"]:
+        old = plan["baseline"][p["id"]]
+        if any(p[k] != old[k] for k in ("remote", "commit")):
+            name, url, oid = (json.dumps(p[k], ensure_ascii=False) for k in ("id", "remote", "commit"))
+            rows.append(f"(project {name} (remote {url}) (commit {oid}))")
+    if rows:
+        return ("(overrides (format 1)\n" + "\n".join(rows) + ")\n").encode()
+
+
+def repository(path, expected):
+    identity(path)
+    identity(path / ".git")
+    require(git(path, "rev-parse", "--absolute-git-dir").rstrip(b"\n") == os.fsencode(path / ".git"))
+    require(git(path, "config", "--get-all", "remote.origin.url") == expected["remote"].encode() + b"\n",
+            "unexpected origin")
+    require(git(path, "rev-parse", "HEAD") == expected["commit"].encode() + b"\n"
+            and git(path, "rev-parse", "--abbrev-ref", "HEAD") == b"HEAD\n", "unexpected HEAD")
+
+
+def baseline(tree, plan):
+    distribution = plan["execution"]["distribution"]
+    repository(tree, distribution)
+    identity(tree / ".mess")
+    for name in ("manifest.sexp", "manifest.lock"):
+        require(read(tree / name) == git(tree, "show", "HEAD:" + name), "changed distribution inputs")
+    expected = overlay(plan)
+    path = tree / ".mess/overrides.sexp"
+    require((read(path) == expected) if expected else not os.path.lexists(path), "incorrect overrides")
+    listing = json.loads(run(tree, "mess", "list", "--locked", "--json"))
+    rows = [{**p, **plan["baseline"][p["id"]]} for p in plan["execution"]["projects"]]
+    require(listing["schema"] == 1 and listing["locked"] and listing["success"]
+            and listing["workspace"] == distribution["workspace"] and listing["object_format"] == "sha1"
+            and sorted(listing["projects"], key=lambda p: p["id"]) == rows, "distribution lock mismatch")
+
+
+def verify(tree, plan):
+    baseline(tree, plan)
+    status = json.loads(run(tree, "mess", "status", "--check", "--json"))
+    projects = plan["execution"]["projects"]
+    require(status["synchronized"] and sorted(p["id"] for p in status["projects"]) ==
+            [p["id"] for p in projects], "incomplete checkout")
+    for p in projects:
+        repository(tree / p["path"], p)
+
+
+def materialize(record, j, tree, plan, jobs):
+    if j["phase"] == "initializing":
+        if not os.path.lexists(tree):
+            d = j["distribution"]
+            args = ["mess", "init", "--commit", d["commit"]]
+            data = overlay(plan)
+            if data:
+                write(record / "overrides", data)
+                args += ["--overrides", str(record / "overrides")]
+            run(tree.parent, *args, d["remote"], str(tree))
+        baseline(tree, plan)
+        j["tree"] = identity(tree)
+        save(record, j, "syncing")
+    require(identity(tree) == j["tree"])
+    if j["phase"] == "syncing":
+        baseline(tree, plan)
+        run(tree, "mess", "sync", "--json", "-j", str(jobs))
+        save(record, j, "verifying")
+    verify(tree, plan)

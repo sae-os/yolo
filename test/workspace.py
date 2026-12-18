@@ -8,6 +8,13 @@ api = runpy.run_path("src/workspace.py")
 
 
 class Tests(unittest.TestCase):
+    def test_overrides(self):
+        p = dict(id="x", remote="https://host/a", commit="a"*40)
+        plan = dict(execution=dict(projects=[p]), baseline=dict(x=p.copy()))
+        self.assertIsNone(api["overlay"](plan))
+        p["remote"] = 'https://fork/"x'
+        self.assertIn(b'fork/\\"x', api["overlay"](plan))
+
     def test_registration(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve()
