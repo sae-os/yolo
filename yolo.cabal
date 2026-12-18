@@ -29,4 +29,4 @@ library
   default-extensions: OverloadedStrings, BangPatterns
   ghc-options: -Wall -Werror
   build-depends: base, text, bytestring, containers
-  exposed-modules: Yolo.Span, Yolo.Diagnostic, Yolo.Lexer, Yolo.Parser, Yolo.Sexp
+  exposed-modules: Yolo.Span, Yolo.Diagnostic, Yolo.Lexer, Yolo.Parser, Yolo.Sexp, Yolo.Suite, Yolo.Config
