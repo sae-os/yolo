@@ -96,6 +96,19 @@ main = do
     reject 3 ["clean", key]
     void (yolo ["clean", key, "--force"])
     False <- exists tree
+    runId <- str passed "id"
+    savedReport <- yolo ["report", runId]
+    unless (savedReport == passed) (fail "report changed after cleanup")
+    "literal" <- invoke 0 "yolo" ["logs", runId, "ok"]
+    entries <- yolo ["runs"] >>= flip get "runs" :: IO [Object]
+    unless (elem passed entries) (fail "missing run")
+    reject 2 ["logs", runId, ".."]
+    reject 2 ["run", "--plan", saved, "--trust-execution"]
+    fresh <- yolo ["run", "--plan", saved, "--trust-plan", "--trust-execution", "--suite", "ok"]
+    "passed" <- str fresh "status"
+    freshKey <- str fresh "workspace"
+    void (yolo ["clean", freshKey])
+
     other <- yolo ["prepare", "--plan", saved, "--trust-plan"]
     path <- str other "path"
     oid <- str other "id"

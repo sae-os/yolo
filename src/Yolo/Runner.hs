@@ -197,3 +197,64 @@ runCommand args = do
       void (selectSuites opts input)
       j <- prepare input trust Nothing jobs
       executeManaged opts (wid j)
+
+-- A running report with no live writer is evidence of an interrupted run.
+-- Render this without rewriting the evidence or replaying any commands.
+loadReport :: String -> IO Object
+loadReport rid = do
+  unless (validId rid) (stop 2 "invalid run ID")
+  folder <- (</> rid) <$> history
+  void (private folder)
+  let file = folder </> "report.json"
+  doc <- readBounded file >>= either (stop 3) pure . eitherDecodeStrict'
+  ensure (K.lookup "id" doc == Just (toJSON rid) && K.lookup "schema" doc == Just (Number 1)) "invalid report"
+  state <- str doc "status"
+  if state /= "running"
+    then pure doc
+    else do
+      active <- lockBusy (folder </> "lock")
+      if active
+        then pure doc
+        else do
+          final <- readBounded file >>= either (stop 3) pure . eitherDecodeStrict'
+          if K.lookup "status" final /= Just (String "running")
+            then pure final
+            else do
+              rows <- get final "suites" :: IO [Object]
+              let mark row = case K.lookup "status" row of
+                    Just (String "running") -> K.insert "status" (String "interrupted") row
+                    Just (String "pending") -> K.insert "status" (String "skipped") row
+                    _ -> row
+              pure (K.insert "status" (String "interrupted") (K.insert "suites" (toJSON (map mark rows)) final))
+
+historyCommand :: String -> [String] -> IO ()
+historyCommand cmd ["--help"] =
+  putStrLn
+    ( "Usage: yolo " ++ cmd ++ case cmd of
+        "runs" -> " [--json]"
+        "report" -> " ID [--json]"
+        _ -> " ID SUITE"
+    )
+historyCommand cmd args = do
+  (asJson, rest) <- flag "--json" args
+  case (cmd, rest) of
+    ("runs", []) -> do
+      root <- history
+      entries <- filter validId <$> listDirectory root
+      keys <- filterM (\key -> exists (root </> key </> "report.json")) entries
+      reports <- reverse . sortOn (K.lookup "started") <$> mapM loadReport keys
+      if asJson then C.putStrLn (canonical (object ["schema" .= (1 :: Int), "runs" .= reports])) else mapM_ summary reports
+    ("report", [rid]) -> loadReport rid >>= display asJson
+    ("logs", [rid, n]) | not asJson && Base.validId (T.pack n) -> do
+      doc <- loadReport rid
+      rows <- get doc "suites" :: IO [Object]
+      ensure (any (\o -> K.lookup "name" o == Just (toJSON n)) rows) "unknown suite"
+      folder <- (</> rid </> n) <$> history
+      void (private folder)
+      forM_ [("stdout.log", stdout), ("stderr.log", stderr)] $ \(filename, sink) ->
+        regular (folder </> filename) (const (pure ())) $ \h -> do
+          let copy = do
+                bytes <- C.hGetSome h 65536
+                unless (C.null bytes) (C.hPut sink bytes >> copy)
+          copy
+    _ -> stop 2 "invalid history arguments"
