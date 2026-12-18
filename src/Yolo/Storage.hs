@@ -196,3 +196,9 @@ scan remove root expected = do
       removeDirectory child
       fileSynchronise parent
   hex . SHA.finalize <$> readIORef ctx
+
+lockBusy :: FilePath -> IO Bool
+lockBusy p = bracket (openFd p ReadOnly flags) closeFd $ \fd -> do
+  st <- getFdStatus fd
+  ensure (isRegularFile st && linkCount st == 1) "invalid run lock"
+  catchIOError (False <$ throwErrnoIfMinus1_ "flock" (flock (fromIntegral fd) 5)) (\e -> if ioeGetErrorType e == ResourceExhausted then pure True else ioError e)

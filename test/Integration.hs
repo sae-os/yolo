@@ -22,7 +22,7 @@ tests = do
         unless (actual == (status, out, err)) (fail (show (args, actual)))
       ok args out = check args ExitSuccess out ""
       file cmd f = [cmd, "--config", "test/fixtures/valid/" ++ f ++ ".sexp"]
-      usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version\nUsage: yolo plan [CHANGE ... | --all] [--config FILE] [--overrides FILE] [--source PROJECT=CHANGE]... [--strict] [--json]\nUsage: yolo inspect --plan FILE [--json]\n       yolo prepare [CHANGE ... | --plan FILE --trust-plan] [--dest DIR] [-j N] [--json]\n       yolo workspaces | resume ID | clean ID [--dry-run | --force]\n"
+      usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version\nUsage: yolo plan [CHANGE ... | --all] [--config FILE] [--overrides FILE] [--source PROJECT=CHANGE]... [--strict] [--json]\nUsage: yolo inspect --plan FILE [--json]\n       yolo prepare [CHANGE ... | --plan FILE --trust-plan] [--dest DIR] [-j N] [--json]\n       yolo workspaces | resume ID | clean ID [--dry-run | --force]\n       yolo run --trust-execution [--suite NAME]... [--json]\n       yolo runs | report ID | logs ID SUITE\n"
   ok [] usage
   ok ["--help"] usage
   ok ["--version"] "yolo 0.0.0\n"
