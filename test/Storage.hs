@@ -86,3 +86,17 @@ tests = do
       "original" <- readBounded target
       leftovers <- filter (Data.List.isPrefixOf ".write") <$> listDirectory base
       unless (null leftovers) (fail "incomplete atomic write")
+    let retained = base </> "retained"
+    createDirectory retained
+    setFileMode retained 0o700
+    inode <- private retained
+    oldHash <- scan False retained inode
+    writeFile (retained </> "late") "preserve"
+    Left (ExitFailure 3) <- try (Snapshot.discard retained inode oldHash)
+    "preserve" <- readBounded (retained </> "late")
+    renameDirectory retained (base </> "moved")
+    createDirectory retained
+    setFileMode retained 0o700
+    Left (ExitFailure 3) <- try (Snapshot.discard retained inode oldHash)
+    True <- doesDirectoryExist retained
+    pure ()

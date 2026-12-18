@@ -1,5 +1,6 @@
 module Yolo.Snapshot where
 
+import Control.Exception (onException)
 import Control.Monad
 import Data.Aeson
 import Data.Bits
@@ -82,7 +83,22 @@ finalize target success = do
   matches (private target) i
   hash <- scan False target i
   remember folder i (Just hash)
-  when success (void (scan True target i) >> removeFile (folder </> "owner.json"))
+  when success (discard target i hash >> removeFile (folder </> "owner.json"))
+
+-- Detach the public path before the final comparison. A concurrent new
+-- occupant of source is never part of the deletion walk.
+discard :: FilePath -> Identity -> String -> IO ()
+discard target i expected = do
+  let staging = takeDirectory target </> "deleting"
+  matches (private target) i
+  when (target /= staging) (publish target staging)
+  let verify = do
+        matches (private staging) i
+        actual <- scan False staging i
+        ensure (actual == expected) "snapshot changed during cleanup"
+      restore = when (target /= staging) (publish staging target)
+  verify `onException` restore
+  void (scan True staging i)
 
 clean :: [String] -> IO ()
 clean args = do
@@ -90,7 +106,6 @@ clean args = do
   (dry, b) <- W.flag "--dry-run" a
   rid <- case b of [x] -> pure x; _ -> stop 2 "usage: yolo clean --snapshot RUN_ID [--dry-run] [--force]"
   folder <- location rid
-  let target = folder </> "source"
   void (private folder)
   withLock False (folder </> "lock") $ \check -> do
     owner <- readBounded (folder </> "owner.json") >>= either (stop 3) pure . eitherDecodeStrict'
@@ -98,6 +113,8 @@ clean args = do
     ensure (stored == rid) "invalid snapshot ID"
     matches (private folder) =<< W.get owner "folder"
     i <- W.get owner "tree"
+    pending <- exists (folder </> "deleting")
+    let target = folder </> (if pending then "deleting" else "source")
     matches (private target) i
     hash <- scan False target i
     previous <- W.get owner "hash"
@@ -106,5 +123,5 @@ clean args = do
     unless dry $ do
       ensure (force || not changed) "snapshot changed, preserve edits or use --force"
       check
-      void (scan True target i)
+      discard target i hash
       removeFile (folder </> "owner.json")
