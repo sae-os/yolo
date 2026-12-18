@@ -3,7 +3,7 @@
 YOLO reads integration test suites for multi-repository distributions.
 You can validate a configuration, list its commands, and optionally ask MESS
 to verify the distribution lockfile offline. No suite commands run in this
-stage. Planning, checkout creation, test execution and hosting providers
+stage. Checkout creation, test execution and hosting providers
 are future work.
 
 ## Try it
@@ -20,6 +20,10 @@ Use `--config FILE` to select another file. See the
 For `yolo validate --locked`, put a compatible `mess` executable on
 `PATH` and keep the distribution's `manifest.sexp` and `manifest.lock`
 beside the configuration. The standalone example only declares suites.
+
+Use `yolo plan` to inspect the verified baseline and `yolo plan NAME` to
+select integration changes. See [offline planning](docs/planning.md) for
+MESS requirements, source conflicts, strict mode and replay limits.
 
 ## Development
 
