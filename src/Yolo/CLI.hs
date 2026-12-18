@@ -1,5 +1,8 @@
 module Yolo.CLI (run) where
 
+import System.FilePath (replaceFileName)
+import Yolo.Mess (validateLock)
+
 import Control.Exception (IOException, try)
 import qualified Data.ByteString as B
 import Data.Char (isControl, isSpace)
@@ -14,9 +17,9 @@ import Yolo.Diagnostic
 import Yolo.Lexer (maxBytes)
 import Yolo.Validate
 
-data Action = List | Validate
+data Action = List | Validate | Locked
 usage :: String
-usage = "Usage: yolo (validate | list) [--config FILE]\n       yolo --help | --version"
+usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version"
 
 run :: String -> [String] -> IO ()
 run version argv = case argv of
@@ -29,7 +32,10 @@ run version argv = case argv of
  where
   bad = hPutStrLn stderr usage >> exitWith (ExitFailure 2)
   options List ["--help"] = putStrLn "Usage: yolo list [--config FILE]"
-  options Validate ["--help"] = putStrLn "Usage: yolo validate [--config FILE]"
+  options Validate ["--help"] = putStrLn "Usage: yolo validate [--locked] [--config FILE]"
+  options Validate ["--locked"] = options Locked []
+  options Validate ["--locked", "--config", f] = options Locked ["--config", f]
+  options Validate ["--config", f, "--locked"] = options Locked ["--config", f]
   options action [] = execute action "yolo.sexp"
   options action ["--config", file@(c : _)] | c /= '-' = execute action file
   options _ _ = bad
@@ -51,6 +57,11 @@ execute action file = do
       Right cfg -> case action of
         List -> putStr (listing cfg)
         Validate -> putStrLn ("Configuration valid. " ++ count cfg ++ ".")
+        Locked -> do
+          answer <- validateLock (replaceFileName file "manifest.sexp")
+          case answer of
+            Left (n, d) -> hPutStr stderr (render file "" d) >> exitWith (ExitFailure n)
+            Right summary -> putStrLn ("Configuration valid. " ++ count cfg ++ ".\n" ++ summary)
 
 count :: Config -> String
 count cfg = let n = NE.length (configSuites cfg) in show n ++ if n == 1 then " suite" else " suites"
@@ -60,8 +71,8 @@ listing cfg = unlines $ ["Format: " ++ show (configFormat cfg), "", row "SUITE" 
  where
   suites = NE.toList (configSuites cfg)
   name = T.unpack . unName . suiteName
-  width = foldr (max . length . name) 5 suites + 2
-  row n cmd = n ++ replicate (width - length n) ' ' ++ cmd
+  width = min 48 (foldr (max . length . name) 5 suites) + 2
+  row n cmd = n ++ replicate (max 2 (width - length n)) ' ' ++ cmd
   display s = let cmd = suiteCommand s in row (name s) (unwords (map escape (unExecutable (executable cmd) : arguments cmd)))
   escape t
     | T.null t || T.any (\c -> isSpace c || isControl c || c == '"' || c == '\\') t = show (T.unpack t)
