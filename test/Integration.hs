@@ -22,7 +22,7 @@ tests = do
         unless (actual == (status, out, err)) (fail (show (args, actual)))
       ok args out = check args ExitSuccess out ""
       file cmd f = [cmd, "--config", "test/fixtures/valid/" ++ f ++ ".sexp"]
-      usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version\nUsage: yolo plan [CHANGE ... | --all] [--config FILE] [--overrides FILE] [--source PROJECT=CHANGE]... [--strict] [--json]\n"
+      usage = "Usage: yolo validate [--locked] [--config FILE]\n       yolo list [--config FILE]\n       yolo --help | --version\nUsage: yolo plan [CHANGE ... | --all] [--config FILE] [--overrides FILE] [--source PROJECT=CHANGE]... [--strict] [--json]\nUsage: yolo inspect --plan FILE [--json]\n       yolo prepare [CHANGE ... | --plan FILE --trust-plan] [--dest DIR] [-j N] [--json]\n       yolo workspaces | resume ID | clean ID [--dry-run | --force]\n"
   ok [] usage
   ok ["--help"] usage
   ok ["--version"] "yolo 0.0.0\n"
@@ -107,6 +107,9 @@ tests = do
       writeFile "integration.sexp" ("(integration (format 1)" ++ change "a" "one" ++ change "b" "two" ++ ")")
       (ExitFailure 3, "", _) <- plan ["--all"]
       (ExitSuccess, selected, _) <- plan ["--all", "--source", "system=b"]
+      writeFile "saved.json" selected
+      (ExitSuccess, roundTrip, "") <- readProcessWithExitCode absolute ["inspect", "--json", "--plan", "saved.json"] ""
+      unless (roundTrip == selected) (fail "inspect changed plan")
       unless ("\"via\":\"cli\"" `isInfixOf` selected) (fail selected)
       again <- plan ["a", "b", "--source", "system=b"]
       unless (again == (ExitSuccess, selected, warning)) (fail (show again))
