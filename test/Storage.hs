@@ -1,0 +1,35 @@
+module Storage where
+
+import Control.Exception
+import Control.Monad
+import System.Directory
+import System.Exit
+import System.FilePath
+import System.Posix.Files
+import Yolo.Storage
+
+tests :: IO ()
+tests = do
+  root <- getTemporaryDirectory >>= canonicalizePath
+  key <- uuid
+  let base = root </> key
+      a = base </> "a"
+      b = base </> "b"
+  bracket_ (createDirectory base) (removePathForcibly base) $ do
+    createDirectory a
+    createDirectory b
+    Left (ExitFailure 3) <- try (publish a b)
+    removeDirectory b
+    publish a b
+    i <- identity b
+    atomic (base </> "outside") "keep"
+    createSymbolicLink (base </> "outside") (b </> "link")
+    before <- scan False b i
+    atomic (b </> "ignored") "edits"
+    after <- scan False b i
+    unless (before /= after) (fail "ignored file missing")
+    void (scan True b i)
+    "keep" <- readBounded (base </> "outside")
+    withLock False (base </> "lock") $ \check -> do
+      Left (ExitFailure 5) <- try (withLock False (base </> "lock") id)
+      check
