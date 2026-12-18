@@ -1,10 +1,14 @@
+{-# LANGUAGE ScopedTypeVariables #-}
+
 module Storage where
 
 import Control.Exception
 import Control.Monad
+import qualified Data.List
 import System.Directory
 import System.Exit
 import System.FilePath
+import qualified System.IO
 import System.Posix.Files
 import qualified Yolo.Fingerprint as F
 import qualified Yolo.Local as Local
@@ -73,3 +77,12 @@ tests = do
     createSymbolicLink "/tmp" (base </> "code/escape")
     Left (ExitFailure 3) <- try measure
     pure ()
+    let target = base </> "state"
+        abort = ioError (userError "injected storage failure")
+        partial h = System.IO.hPutStr h "partial"
+    atomic target "original"
+    forM_ [atomicWith target (\h -> partial h >> abort) (pure ()), atomicWith target partial abort] $ \action -> do
+      Left (_ :: IOException) <- try action
+      "original" <- readBounded target
+      leftovers <- filter (Data.List.isPrefixOf ".write") <$> listDirectory base
+      unless (null leftovers) (fail "incomplete atomic write")
