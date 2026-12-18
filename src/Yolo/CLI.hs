@@ -1,0 +1,68 @@
+module Yolo.CLI (run) where
+
+import Control.Exception (IOException, try)
+import qualified Data.ByteString as B
+import Data.Char (isControl, isSpace)
+import qualified Data.List.NonEmpty as NE
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as E
+import Data.Text.Encoding.Error (lenientDecode)
+import System.Exit (ExitCode (..), exitWith)
+import System.IO
+import System.IO.Error (isDoesNotExistError)
+import Yolo.Diagnostic
+import Yolo.Lexer (maxBytes)
+import Yolo.Validate
+
+data Action = List | Validate
+usage :: String
+usage = "Usage: yolo (validate | list) [--config FILE]\n       yolo --help | --version"
+
+run :: String -> [String] -> IO ()
+run version argv = case argv of
+  [] -> putStrLn usage
+  ["--help"] -> putStrLn usage
+  ["--version"] -> putStrLn ("yolo " ++ version)
+  "list" : args -> options List args
+  "validate" : args -> options Validate args
+  _ -> bad
+ where
+  bad = hPutStrLn stderr usage >> exitWith (ExitFailure 2)
+  options List ["--help"] = putStrLn "Usage: yolo list [--config FILE]"
+  options Validate ["--help"] = putStrLn "Usage: yolo validate [--config FILE]"
+  options action [] = execute action "yolo.sexp"
+  options action ["--config", file@(c : _)] | c /= '-' = execute action file
+  options _ _ = bad
+
+execute :: Action -> FilePath -> IO ()
+execute action file = do
+  result <- try (withBinaryFile file ReadMode (\h -> B.hGet h (maxBytes + 1)))
+  case result of
+    Left e -> do
+      let msg = if isDoesNotExistError e then "configuration not found: " ++ file else show (e :: IOException)
+      hPutStr stderr (render file "" (problem "E300" msg))
+      exitWith (ExitFailure 4)
+    Right bytes -> case loadConfig bytes of
+      Left errors -> do
+        let source = E.decodeUtf8With lenientDecode bytes
+        mapM_ (hPutStr stderr . render file source) (take 50 (NE.toList errors))
+        if NE.length errors > 50 then hPutStrLn stderr "Further diagnostics omitted." else pure ()
+        exitWith (ExitFailure 2)
+      Right cfg -> case action of
+        List -> putStr (listing cfg)
+        Validate -> putStrLn ("Configuration valid. " ++ count cfg ++ ".")
+
+count :: Config -> String
+count cfg = let n = NE.length (configSuites cfg) in show n ++ if n == 1 then " suite" else " suites"
+
+listing :: Config -> String
+listing cfg = unlines $ ["Format: " ++ show (configFormat cfg), "", row "SUITE" "COMMAND"] ++ map display suites ++ ["", count cfg]
+ where
+  suites = NE.toList (configSuites cfg)
+  name = T.unpack . unName . suiteName
+  width = foldr (max . length . name) 5 suites + 2
+  row n cmd = n ++ replicate (width - length n) ' ' ++ cmd
+  display s = let cmd = suiteCommand s in row (name s) (unwords (map escape (unExecutable (executable cmd) : arguments cmd)))
+  escape t
+    | T.null t || T.any (\c -> isSpace c || isControl c || c == '"' || c == '\\') t = show (T.unpack t)
+    | otherwise = T.unpack t
