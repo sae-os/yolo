@@ -1,5 +1,9 @@
 module Planning where
 
+import Data.Aeson (object, (.=))
+import Yolo.Plan
+import Yolo.Validate (loadConfig)
+
 import Yolo.Distribution
 
 import Yolo.Resolve
@@ -53,3 +57,21 @@ tests = do
     )
     (fail "conflict resolution")
   unless (not (dirty ["src"] "?? src/file\0?? .mess/config\0") && dirty ["src"] "?? src2/file\0" && dirty [] " M Makefile\0" && dirty [] "A  x\0") (fail "distribution status")
+  Right cfg <- pure (loadConfig "(yolo (format 1)(suite \"x\" (command \"make\")))")
+  let makePlan n c = do
+        let baseline = Baseline "SaeOS" ps
+            cs = M.singleton n c
+        resolved <- resolve baseline cs mempty mempty
+        pure (buildPlan cfg (Distribution Nothing Nothing ["unknown"]) baseline (S.singleton n) cs [n] resolved)
+  Right sample <- pure (makePlan "a" a)
+  unless
+    ( digest "execution" (object ["b" .= (2 :: Int), "a" .= (1 :: Int)]) == "cc415b59b649ea4d92b35dac84f119cb1a02ea8e972f0d0c12e02426083e1b70"
+        && eitherDecodeStrict' (canonical (document sample)) == Right (document sample)
+    )
+    (fail "canonical plan")
+  check $ \n -> case makePlan ("x" <> T.pack (show (n :: Int))) a of
+    Right other -> planHash sample /= planHash other && executionHash sample == executionHash other
+    _ -> False
+  check $ \n -> case makePlan "a" (a{source = "https://example.org/x" <> T.pack (show (n :: Int))}) of
+    Right other -> planHash sample /= planHash other && executionHash sample /= executionHash other
+    _ -> False
