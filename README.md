@@ -1,8 +1,8 @@
 # YOLO — Your Orchestrator for Linked Operations
 
-YOLO plans integration changes across repositories and prepares independent
-checkouts at verified commits through MESS. Suite execution and hosting
-provider integration are future work. See [workspace preparation](docs/workspaces.md).
+YOLO plans integration changes across repositories, prepares independent
+checkouts through MESS and runs trusted local test suites. See
+[workspace preparation](docs/workspaces.md) and [running suites](docs/running.md).
 
 ## Try it
 
@@ -22,6 +22,18 @@ beside the configuration. The standalone example only declares suites.
 Use `yolo plan` to inspect the verified baseline and `yolo plan NAME` to
 select integration changes. See [offline planning](docs/planning.md) for
 MESS requirements, source conflicts, strict mode and replay limits.
+
+## Run trusted suites
+
+From a clean distribution with a published origin and compatible MESS on PATH,
+review the commands and selected code before running them with your host permissions.
+
+```sh
+yolo plan getrandom --strict
+yolo list
+yolo run getrandom --suite boot --trust-execution
+yolo runs
+```
 
 ## Development
 
