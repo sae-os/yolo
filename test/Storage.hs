@@ -7,11 +7,16 @@ import System.Exit
 import System.FilePath
 import System.Posix.Files
 import Yolo.Storage
+import qualified Yolo.Workspace as W
 
 tests :: IO ()
 tests = do
   root <- getTemporaryDirectory >>= canonicalizePath
   key <- uuid
+  (jobs, rest) <- W.jobArgs ["-j", "8", "test"]
+  unless (jobs == 8 && rest == ["test"]) (fail "jobs")
+  Left (ExitFailure 2) <- try (W.planArgs ["--plan", "absent"])
+  Left (ExitFailure 2) <- try (W.planArgs ["--plan", "absent", "--trust-plan", "x"])
   let base = root </> key
       a = base </> "a"
       b = base </> "b"

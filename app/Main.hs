@@ -1,29 +1,21 @@
-{-# LANGUAGE TemplateHaskell #-}
-
 module Main (main) where
 
 import Data.Version (showVersion)
-import Language.Haskell.TH.Syntax (addDependentFile, lift, runIO)
 import Paths_yolo (version)
-import System.Environment (getArgs, getExecutablePath)
+import System.Environment (getArgs)
 import System.IO (hSetEncoding, stderr, stdout, utf8)
-import System.Posix.Process (executeFile)
+import System.IO.Error (catchIOError)
+import System.Posix.Files (setFileCreationMask)
 import Yolo.CLI (run)
+import Yolo.Storage (stop)
+import Yolo.Workspace (workspace)
 
 main :: IO ()
 main = do
   mapM_ (\h -> hSetEncoding h utf8) [stdout, stderr]
+  _ <- setFileCreationMask 0o077
   args <- getArgs
-  case args of
-    cmd : _ | cmd `elem` ["prepare", "workspaces", "resume", "clean"] -> do
-      self <- getExecutablePath
-      executeFile "python3" True (["-I", "-c", helper, self] ++ args) Nothing
-    _ -> run (showVersion version) args
-
-helper :: String
-helper =
-  $( do
-       let path = "src/workspace.py"
-       addDependentFile path
-       runIO (readFile path) >>= lift
-   )
+  let dispatch = case args of
+        cmd : rest | cmd `elem` ["prepare", "resume", "workspaces", "clean"] -> workspace cmd rest
+        _ -> run (showVersion version) args
+  catchIOError dispatch (stop 4 . show)

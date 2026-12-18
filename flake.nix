@@ -20,7 +20,7 @@
           checkTarget = "test fmt-check";
           installPhase = ''
             install -Dm755 "$(cabal --config-file=/dev/null list-bin exe:yolo)" "$out/bin/yolo"
-            wrapProgram "$out/bin/yolo" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.python3 ]} --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.git ]}
+            wrapProgram "$out/bin/yolo" --suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.git ]}
           '';
           meta.mainProgram = "yolo";
         };
