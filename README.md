@@ -56,6 +56,7 @@ GNU Make, Fourmolu, REUSE and Git. Cabal builds offline against installed packag
 | `make run ARGS="..."` | Run the CLI with trusted shell arguments |
 | `make test` | Run default tests |
 | `make test-lifecycle` | Exercise both tools offline with compatible MESS on PATH |
+| `make stress`, `make bench` | Run the [local audit](docs/audit.md) |
 | `make test-unit`, `make test-property`, `make test-integration` | Run one group |
 | `make fmt`, `make fmt-check` | Format or check Haskell sources |
 | `make lint` | Check REUSE licensing |

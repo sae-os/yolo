@@ -42,7 +42,8 @@ test-lifecycle: build
 PROFILES ?= repos:10 repos:100 files:10000
 REPEATS ?= 3
 .PHONY: bench
-bench: build
+bench:
+	@$(MAKE) --no-print-directory build >&2
 	@PATH="$$(dirname "$$($(CABAL) list-bin exe:yolo)"):$$PATH" python3 test/audit/bench.py --profiles $(PROFILES) --repeats $(REPEATS)
 
 SEED ?= 42
