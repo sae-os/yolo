@@ -4,7 +4,7 @@ version:       0.0.0
 license:       AGPL-3.0-only
 license-file:  LICENSE
 build-type:    Simple
-extra-source-files: src/workspace.py, test/workspace.py, test/lifecycle.py, test/fixtures/valid/*.sexp, test/fixtures/invalid/*.sexp, test/fixtures/list-locked.json
+extra-source-files: test/Lifecycle.hs, test/fixtures/valid/*.sexp, test/fixtures/invalid/*.sexp, test/fixtures/list-locked.json
 
 executable yolo
   autogen-modules: Paths_yolo
@@ -13,10 +13,10 @@ executable yolo
   hs-source-dirs:   app
   default-language: Haskell2010
   ghc-options:      -Wall -Werror -threaded
-  build-depends:    base >= 4.14 && < 5, yolo, unix, template-haskell
+  build-depends:    base >= 4.14 && < 5, yolo, unix
 
 test-suite checks
-  other-modules: Unit, Property, Integration, Planning
+  other-modules: Unit, Property, Integration, Planning, Storage
   type: exitcode-stdio-1.0
   main-is: Main.hs
   hs-source-dirs: test
@@ -24,12 +24,12 @@ test-suite checks
   default-extensions: OverloadedStrings
   ghc-options: -Wall -Werror -threaded
   build-tool-depends: yolo:yolo
-  build-depends: base, QuickCheck, process, text, bytestring, directory, filepath, yolo, containers, aeson
+  build-depends: base, QuickCheck, process, text, bytestring, directory, filepath, yolo, containers, aeson, unix
 
 library
   hs-source-dirs: src
   default-language: Haskell2010
   default-extensions: OverloadedStrings, BangPatterns
   ghc-options: -Wall -Werror
-  build-depends: base, text, bytestring, containers, aeson, process, filepath, cryptohash-sha256
-  exposed-modules: Yolo.Span, Yolo.Diagnostic, Yolo.Lexer, Yolo.Parser, Yolo.Sexp, Yolo.Suite, Yolo.Config, Yolo.Validate, Yolo.CLI, Yolo.Mess, Yolo.Baseline, Yolo.Changes, Yolo.Graph, Yolo.Resolve, Yolo.Distribution, Yolo.Plan, Yolo.Planning, Yolo.Saved
+  build-depends: base, text, bytestring, containers, aeson, process, filepath, directory, unix >= 2.8, cryptohash-sha256
+  exposed-modules: Yolo.Span, Yolo.Diagnostic, Yolo.Lexer, Yolo.Parser, Yolo.Sexp, Yolo.Suite, Yolo.Config, Yolo.Validate, Yolo.CLI, Yolo.Mess, Yolo.Baseline, Yolo.Changes, Yolo.Graph, Yolo.Resolve, Yolo.Distribution, Yolo.Plan, Yolo.Planning, Yolo.Saved, Yolo.Storage, Yolo.Workspace

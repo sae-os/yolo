@@ -1,10 +1,10 @@
 # Preparing an integration workspace
 
-Use Linux with procfs, Git, Python 3.11+ and a MESS build whose
-`mess init --help` lists both `--commit` and `--overrides`. The Nix
-package includes Python and a Git fallback. Supply MESS on PATH. The
-Haskell executable embeds a Python helper for locking, filesystem
-operations and subprocesses. Inspection uses only the Haskell decoder.
+Use Linux with procfs, Git and a MESS build whose
+`mess init --help` lists both `--commit` and `--overrides`. Supply MESS
+on PATH. The Nix package provides a Git fallback. Workspace operations
+use Haskell and native Linux bindings. Existing Stage 3 journals remain
+readable. Unrecognized cleanup fingerprints protect the checkout.
 
 ## Direct preparation
 

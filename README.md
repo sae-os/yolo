@@ -34,7 +34,7 @@ make check
 
 Make uses your current environment. Outside the development shell, install
 GHC, Cabal, the packages in `yolo.cabal` (including Aeson and QuickCheck),
-GNU Make, Fourmolu, REUSE, Git and Python 3.11+. Cabal builds offline against installed packages.
+GNU Make, Fourmolu, REUSE and Git. Cabal builds offline against installed packages.
 
 | Target | Purpose |
 | --- | --- |

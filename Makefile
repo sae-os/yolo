@@ -11,7 +11,6 @@ run: build
 	@"$$($(CABAL) list-bin exe:yolo)" $(ARGS)
 
 test:
-	python3 -B test/workspace.py
 	$(TEST)
 
 test-unit test-property test-integration:
@@ -37,4 +36,4 @@ help:
 
 .PHONY: test-lifecycle
 test-lifecycle: build
-	PATH="$$(dirname "$$($(CABAL) list-bin exe:yolo)"):$$PATH" python3 test/lifecycle.py
+	PATH="$$(dirname "$$($(CABAL) list-bin exe:yolo)"):$$PATH" runghc -XOverloadedStrings -XBangPatterns -isrc test/Lifecycle.hs
