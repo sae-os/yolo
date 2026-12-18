@@ -1,10 +1,27 @@
 import runpy
+import tempfile
+import json
+from pathlib import Path
 import unittest
 
 api = runpy.run_path("src/workspace.py")
 
 
 class Tests(unittest.TestCase):
+    def test_registration(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            raw = json.dumps(dict(execution=dict(distribution={}), plan_sha256="p", execution_sha256="e")).encode()
+            with api["lock"](root/"lock"):
+                with self.assertRaises(api["Failure"]):
+                    with api["lock"](root/"lock"):
+                        self.fail()
+                j = api["register"](root, raw, None, True)
+                self.assertEqual(api["load"](root), j)
+                (root/"plan.json").write_bytes(b"{}")
+                with self.assertRaises(api["Failure"]):
+                    api["load"](root)
+
     def test_trust(self):
         for args, trusted in [([], False), (["x"], True)]:
             with self.assertRaises(api["Failure"]):
