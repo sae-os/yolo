@@ -22,7 +22,7 @@ import Yolo.Storage
 import qualified Yolo.Validate as V
 import qualified Yolo.Workspace as W
 
-data View = View {fingerprint :: Maybe String, files :: [FilePath], details :: Value} deriving (Show)
+data View = View {fingerprint :: Maybe String, files :: [FilePath], details :: Value, contentDigest :: String} deriving (Show)
 
 under :: FilePath -> FilePath -> Bool
 under a b = splitDirectories a `isPrefixOf` splitDirectories b
@@ -38,8 +38,8 @@ fileHash p = regular p (const (pure ())) $ \h -> do
   loop SHA.init
 
 -- Never traverse symlink ancestors. Leaf links are represented by their target.
-inspectFile :: FilePath -> FilePath -> IO Value
-inspectFile root rel = do
+inspectFile :: Bool -> FilePath -> FilePath -> IO Value
+inspectFile snapshot root rel = do
   let p = root </> rel
   void (identity (takeDirectory p))
   st <- getSymbolicLinkStatus p
@@ -47,6 +47,7 @@ inspectFile root rel = do
     if isSymbolicLink st
       then do
         link <- readSymbolicLink p
+        when snapshot (ensure (notElem ".." (splitDirectories link)) ("unsafe snapshot link: " ++ rel))
         resolved <- canonicalizePath p
         ensure (isRelative link && under root resolved && safe (makeRelative root resolved)) ("escaping link: " ++ rel)
         pure (sha (E.encodeUtf8 (T.pack link)))
@@ -59,7 +60,10 @@ inspectFile root rel = do
   pure (toJSON (rel, fromIntegral (fileMode st .&. (if isDirectory st then 0o170000 else 0o170777)) :: Int, value))
 
 treeHash :: FilePath -> [FilePath] -> IO String
-treeHash root names = sha . canonical . toJSON <$> mapM (inspectFile root) names
+treeHash = hashInputs False
+
+hashInputs :: Bool -> FilePath -> [FilePath] -> IO String
+hashInputs snapshot root names = sha . canonical . toJSON <$> mapM (inspectFile snapshot root) names
 
 explicit :: FilePath -> (FilePath -> Bool) -> FilePath -> IO [FilePath]
 explicit root skip rel
@@ -142,16 +146,8 @@ observe snapshot src unlocked = do
   extras <- concat <$> mapM (explicit root skip) inc
   let allPaths = S.toAscList (S.fromList (cfg : extras ++ concat [xs | (_, xs) <- observations]))
   current <- filterM (exists . (root </>)) allPaths
-  forM_ current $ \p -> do
-    void (identity (takeDirectory (root </> p)))
-    st <- getSymbolicLinkStatus (root </> p)
-    when (isSymbolicLink st) $ do
-      void (inspectFile root p)
-      when snapshot $ do
-        link <- readSymbolicLink (root </> p)
-        ensure (notElem ".." (splitDirectories link)) ("unsafe snapshot link: " ++ p)
   -- Git index flags and clean filters can conceal working bytes.
-  digest <- treeHash root current
+  digest <- hashInputs snapshot root current
   let meta = object ["kind" .= show (mode src), "lockfile" .= lockState, "projects" .= rows, "repositories" .= [o | (o, _) <- observations], "include" .= inc, "exclude" .= exc, "content_sha256" .= digest, "missing" .= S.toAscList (S.difference (S.fromList allPaths) (S.fromList current))]
       result = if null inc && mode src == Plain then Nothing else Just (sha (canonical meta))
-  pure (View result current meta)
+  pure (View result current meta digest)

@@ -15,10 +15,9 @@ import Yolo.Storage
 import qualified Yolo.Workspace as W
 
 -- Copy working bytes, never hardlinks. Recheck each leaf before opening it.
-copySources :: FilePath -> FilePath -> [FilePath] -> IO ()
-copySources source dest names = do
+copySources :: FilePath -> FilePath -> [FilePath] -> String -> IO ()
+copySources source dest names expected = do
   ensure (not (under source dest)) "snapshot inside source tree"
-  expected <- treeHash source names
   forM_ names $ \n -> do
     ensure (safe n) "unsafe snapshot name"
     let src = source </> n
@@ -44,8 +43,7 @@ copySources source dest names = do
               loop
             setFileMode dst (fileMode st .&. 0o777)
   actual <- treeHash dest names
-  after <- treeHash source names
-  ensure (expected == actual && expected == after) "source changed during snapshot"
+  ensure (expected == actual) "source changed during snapshot"
 
 location :: String -> IO FilePath
 location rid = do
@@ -60,8 +58,8 @@ remember folder i hash = do
   own <- private folder
   atomic (folder </> "owner.json") (canonical (object ["id" .= takeFileName folder, "folder" .= own, "tree" .= i, "hash" .= hash]))
 
-withSnapshot :: String -> FilePath -> [FilePath] -> (FilePath -> IO ()) -> IO ()
-withSnapshot rid root names action = do
+withSnapshot :: String -> FilePath -> View -> (FilePath -> IO ()) -> IO ()
+withSnapshot rid root observed action = do
   folder <- location rid
   createDirectory folder
   let target = folder </> "source"
@@ -70,7 +68,7 @@ withSnapshot rid root names action = do
     i <- private target
     remember folder i Nothing
     hPutStrLn stderr ("Snapshot " ++ rid ++ " at " ++ target)
-    copySources root target names
+    copySources root target (files observed) (contentDigest observed)
     check
     action target
 

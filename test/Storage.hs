@@ -62,7 +62,11 @@ tests = do
     change "one"
     let copyRoot = base </> "copy"
     createDirectory copyRoot
-    Snapshot.copySources (base </> "code") copyRoot ["file"]
+    expectedCopy <- F.treeHash (base </> "code") ["file"]
+    Snapshot.copySources (base </> "code") copyRoot ["file"] expectedCopy
+    change "other"
+    Left (ExitFailure 3) <- try (Snapshot.copySources (base </> "code") copyRoot ["file"] expectedCopy)
+    change "one"
     writeFile (copyRoot </> "file") "snapshot"
     "one" <- readFile (base </> "code/file")
     Just x <- F.fingerprint <$> measure

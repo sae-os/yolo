@@ -281,7 +281,7 @@ runLocal opts args = do
               context = RunContext target root meta compareInputs
           runSuites opts rid context False selected
     if copy
-      then Snapshot.withSnapshot rid root (F.files before) $ \target -> do
+      then Snapshot.withSnapshot rid root before $ \target -> do
         perform target `onException` void (inspectResult (Snapshot.finalize target False))
         void (inspectResult (Snapshot.finalize target True))
       else perform root
