@@ -12,7 +12,7 @@ import System.FilePath
 import System.Process
 import System.Timeout
 import Yolo.Storage
-import Yolo.Workspace (get, str)
+import Yolo.Workspace (command, get, str)
 
 ssh, manifest :: String
 ssh = "set -eu\nif [[ \"$1\" == -G ]]; then exit 0; fi\ncase \"${!#}\" in\n \"git-upload-pack '/parent'\") repo=parent ;;\n \"git-upload-pack '/child'\") repo=child ;;\n \"git-upload-pack '/fork'\") repo=fork ;;\n \"git-upload-pack '/dist'\") repo=dist ;;\n *) exit 30 ;;\nesac\ntest ! -e \"$HOME/fail-$repo\" || exit 20\nexec git upload-pack \"$HOME/$repo\"\n"
@@ -50,6 +50,8 @@ main = do
         writeFile "file" n
         writeFile ".gitignore" "/src/\n/child/\n/build/\n"
         void commit
+    payload <- command home "head" ["-c", "70000", "/dev/zero"]
+    unless (B.length payload == 70000) (fail "short subprocess output")
     forkOid <- withCurrentDirectory "fork" (gitCmd ["rev-parse", "HEAD"])
     let saved = home </> "plan"
     direct <- withCurrentDirectory "dist" $ do

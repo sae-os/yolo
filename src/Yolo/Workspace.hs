@@ -58,8 +58,13 @@ command root name args = do
       spec = (proc name args){cwd = Just root, env = Just clean, std_out = CreatePipe}
   withCreateProcess spec $ \_ out _ ph -> do
     Just h <- pure out
-    b <- B.hGet h (32 * 1024 * 1024 + 1)
-    when (B.length b > 32 * 1024 * 1024) (stop 4 "command output too large")
+    let collect remaining chunks = do
+          chunk <- B.hGetSome h (min 32768 (remaining + 1))
+          when (B.length chunk > remaining) (stop 4 "command output too large")
+          if B.null chunk
+            then pure (B.concat (reverse chunks))
+            else collect (remaining - B.length chunk) (chunk : chunks)
+    b <- collect (32 * 1024 * 1024) []
     r <- waitForProcess ph
     case r of
       ExitSuccess -> pure b
