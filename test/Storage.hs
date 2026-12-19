@@ -5,6 +5,7 @@ module Storage where
 import Control.Exception
 import Control.Monad
 import qualified Data.List
+import qualified Data.Set
 import System.Directory
 import System.Exit
 import System.FilePath
@@ -99,4 +100,11 @@ tests = do
     setFileMode retained 0o700
     Left (ExitFailure 3) <- try (Snapshot.discard retained inode oldHash)
     True <- doesDirectoryExist retained
+    pure ()
+    let owns = F.ownedBy (Data.Set.fromList ["", "src", "src/lib"])
+    unless (owns "" "src2" && owns "src" "src/libc/file" && not (owns "src" "src/lib/file") && not (owns "" "src/")) (fail "nested ownership")
+    let ids = [0 .. 10] :: [Int]
+    order <- F.inspectRepos pure ids
+    unless (order == ids) (fail "inspection order")
+    Left (ExitFailure 3) <- try (F.inspectRepos (\n -> if n == 2 then exitWith (ExitFailure 3) else pure n) ids)
     pure ()

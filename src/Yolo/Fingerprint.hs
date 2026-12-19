@@ -1,5 +1,7 @@
 module Yolo.Fingerprint where
 
+import Control.Concurrent
+import Control.Exception (SomeException, bracket, throwIO, try)
 import Control.Monad
 import qualified Crypto.Hash.SHA256 as SHA
 import Data.Aeson
@@ -76,12 +78,40 @@ explicit root skip rel
 utf :: B.ByteString -> IO String
 utf b = either (const (stop 3 "non UTF-8 Git path")) (pure . T.unpack) (E.decodeUtf8' b)
 
-repoView :: FilePath -> [FilePath] -> (FilePath -> Bool) -> FilePath -> IO (Value, [FilePath])
+-- Join in input order so scheduling cannot change fingerprints or failures.
+inspectRepos :: (a -> IO b) -> [a] -> IO [b]
+inspectRepos _ [] = pure []
+inspectRepos f [x] = (: []) <$> f x
+inspectRepos f xs = do
+  let (batch, rest) = splitAt 4 xs
+      start x = do
+        done <- newEmptyMVar
+        tid <- forkIOWithUnmask $ \unmask -> try (unmask (f x)) >>= putMVar done
+        pure (tid, done)
+      finish (tid, done) = killThread tid >> void (readMVar done)
+      collect [] pending = forM (reverse pending) $ \done ->
+        readMVar done >>= either (throwIO :: SomeException -> IO b) pure
+      collect (x : more) pending = bracket (start x) finish $ \(_, done) ->
+        collect more (done : pending)
+  values <- collect batch []
+  (values ++) <$> inspectRepos f rest
+
+-- Ownership follows the closest managed ancestor.
+ownedBy :: S.Set FilePath -> FilePath -> FilePath -> Bool
+ownedBy roots parent = go . dropTrailingPathSeparator
+ where
+  go p
+    | p == parent = True
+    | S.member p roots = False
+    | takeDirectory p == p = null parent
+    | otherwise = go (takeDirectory p)
+
+repoView :: FilePath -> S.Set FilePath -> (FilePath -> Bool) -> FilePath -> IO (Value, [FilePath])
 repoView root repos skip prefix = do
   let dirPath = root </> prefix
       git args = W.git dirPath (["-c", "core.untrackedCache=false"] ++ args)
       names args = git ("ls-files" : "-z" : args) >>= mapM utf . filter (not . B.null) . C.split '\0'
-      owns p = not (skip p || any (\sub -> sub /= prefix && sub /= "" && (null prefix || under prefix sub) && under sub p) repos)
+      owns p = not (skip p) && ownedBy repos prefix p
       resolve n = if null prefix then n else prefix </> n
   void (identity (dropTrailingPathSeparator dirPath))
   headInfo <- git ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no", "--no-renames"]
@@ -108,7 +138,7 @@ observe snapshot src unlocked = do
       cfg = takeFileName (configPath src)
   paths <- mapM (flip W.str "path") rows
   let repos = if mode src == Plain then [] else "" : sort paths
-  observations <- mapM (repoView root repos skip) repos
+  observations <- inspectRepos (repoView root (S.fromList repos) skip) repos
   extras <- concat <$> mapM (explicit root skip) inc
   let allPaths = S.toAscList (S.fromList (cfg : extras ++ concat [xs | (_, xs) <- observations]))
   current <- filterM (exists . (root </>)) allPaths
