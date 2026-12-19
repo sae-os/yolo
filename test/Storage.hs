@@ -1,10 +1,15 @@
+{-# LANGUAGE ScopedTypeVariables #-}
+
 module Storage where
 
 import Control.Exception
 import Control.Monad
+import qualified Data.List
+import qualified Data.Set
 import System.Directory
 import System.Exit
 import System.FilePath
+import qualified System.IO
 import System.Posix.Files
 import qualified Yolo.Fingerprint as F
 import qualified Yolo.Local as Local
@@ -57,7 +62,11 @@ tests = do
     change "one"
     let copyRoot = base </> "copy"
     createDirectory copyRoot
-    Snapshot.copySources (base </> "code") copyRoot ["file"]
+    expectedCopy <- F.treeHash (base </> "code") ["file"]
+    Snapshot.copySources (base </> "code") copyRoot ["file"] expectedCopy
+    change "other"
+    Left (ExitFailure 3) <- try (Snapshot.copySources (base </> "code") copyRoot ["file"] expectedCopy)
+    change "one"
     writeFile (copyRoot </> "file") "snapshot"
     "one" <- readFile (base </> "code/file")
     Just x <- F.fingerprint <$> measure
@@ -72,4 +81,34 @@ tests = do
     Left (ExitFailure 3) <- try (F.observe True source False)
     createSymbolicLink "/tmp" (base </> "code/escape")
     Left (ExitFailure 3) <- try measure
+    pure ()
+    let target = base </> "state"
+        abort = ioError (userError "injected storage failure")
+        partial h = System.IO.hPutStr h "partial"
+    atomic target "original"
+    forM_ [atomicWith target (\h -> partial h >> abort) (pure ()), atomicWith target partial abort] $ \action -> do
+      Left (_ :: IOException) <- try action
+      "original" <- readBounded target
+      leftovers <- filter (Data.List.isPrefixOf ".write") <$> listDirectory base
+      unless (null leftovers) (fail "incomplete atomic write")
+    let retained = base </> "retained"
+    createDirectory retained
+    setFileMode retained 0o700
+    inode <- private retained
+    oldHash <- scan False retained inode
+    writeFile (retained </> "late") "preserve"
+    Left (ExitFailure 3) <- try (Snapshot.discard retained inode oldHash)
+    "preserve" <- readBounded (retained </> "late")
+    renameDirectory retained (base </> "moved")
+    createDirectory retained
+    setFileMode retained 0o700
+    Left (ExitFailure 3) <- try (Snapshot.discard retained inode oldHash)
+    True <- doesDirectoryExist retained
+    pure ()
+    let owns = F.ownedBy (Data.Set.fromList ["", "src", "src/lib"])
+    unless (owns "" "src2" && owns "src" "src/libc/file" && not (owns "src" "src/lib/file") && not (owns "" "src/")) (fail "nested ownership")
+    let ids = [0 .. 10] :: [Int]
+    order <- F.inspectRepos pure ids
+    unless (order == ids) (fail "inspection order")
+    Left (ExitFailure 3) <- try (F.inspectRepos (\n -> if n == 2 then exitWith (ExitFailure 3) else pure n) ids)
     pure ()

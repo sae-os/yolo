@@ -33,7 +33,21 @@ clean:
 help:
 	@echo 'build | run ARGS="..." | test | test-unit | test-property | test-integration'
 	@echo 'check | fmt | fmt-check | lint | clean'
+	@echo "test-lifecycle | stress SEED=42 ITERATIONS=100 | bench PROFILES='repos:10 files:10000' REPEATS=3"
 
 .PHONY: test-lifecycle
 test-lifecycle: build
 	PATH="$$(dirname "$$($(CABAL) list-bin exe:yolo)"):$$PATH" runghc -XOverloadedStrings -XBangPatterns -isrc test/Lifecycle.hs
+
+PROFILES ?= repos:10 repos:100 files:10000
+REPEATS ?= 3
+.PHONY: bench
+bench:
+	@$(MAKE) --no-print-directory build >&2
+	@PATH="$$(dirname "$$($(CABAL) list-bin exe:yolo)"):$$PATH" python3 test/audit/bench.py --profiles $(PROFILES) --repeats $(REPEATS)
+
+SEED ?= 42
+ITERATIONS ?= 100
+.PHONY: stress
+stress: build
+	@PATH="$$(dirname "$$($(CABAL) list-bin exe:yolo)"):$$PATH" python3 test/audit/stress.py --seed $(SEED) --iterations $(ITERATIONS)

@@ -4,6 +4,7 @@ import Control.Concurrent
 import Control.Exception
 import Control.Monad
 import qualified Data.Aeson as A
+import qualified Data.Aeson.KeyMap
 import qualified Data.ByteString as B
 import System.Directory
 import System.Environment
@@ -64,3 +65,10 @@ tests = do
       atomic reportFile (B.toStrict (A.encode doc))
       withLock False (folder </> "lock") $ \_ -> checkState "running"
       checkState "interrupted"
+      A.Object fields <- pure doc
+      (_, small) <- Runner.encodeReport 256 (Data.Aeson.KeyMap.insert "inventory" (A.toJSON (replicate 512 'i')) fields)
+      atomic reportFile small
+      True <- Runner.loadReport rid >>= flip W.get "inventory_omitted"
+      atomic reportFile "{"
+      Left (ExitFailure 3) <- try (Runner.loadReport rid)
+      pure ()

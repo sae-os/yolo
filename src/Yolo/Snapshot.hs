@@ -1,5 +1,6 @@
 module Yolo.Snapshot where
 
+import Control.Exception (onException)
 import Control.Monad
 import Data.Aeson
 import Data.Bits
@@ -14,10 +15,9 @@ import Yolo.Storage
 import qualified Yolo.Workspace as W
 
 -- Copy working bytes, never hardlinks. Recheck each leaf before opening it.
-copySources :: FilePath -> FilePath -> [FilePath] -> IO ()
-copySources source dest names = do
+copySources :: FilePath -> FilePath -> [FilePath] -> String -> IO ()
+copySources source dest names expected = do
   ensure (not (under source dest)) "snapshot inside source tree"
-  expected <- treeHash source names
   forM_ names $ \n -> do
     ensure (safe n) "unsafe snapshot name"
     let src = source </> n
@@ -43,8 +43,7 @@ copySources source dest names = do
               loop
             setFileMode dst (fileMode st .&. 0o777)
   actual <- treeHash dest names
-  after <- treeHash source names
-  ensure (expected == actual && expected == after) "source changed during snapshot"
+  ensure (expected == actual) "source changed during snapshot"
 
 location :: String -> IO FilePath
 location rid = do
@@ -59,8 +58,8 @@ remember folder i hash = do
   own <- private folder
   atomic (folder </> "owner.json") (canonical (object ["id" .= takeFileName folder, "folder" .= own, "tree" .= i, "hash" .= hash]))
 
-withSnapshot :: String -> FilePath -> [FilePath] -> (FilePath -> IO ()) -> IO ()
-withSnapshot rid root names action = do
+withSnapshot :: String -> FilePath -> View -> (FilePath -> IO ()) -> IO ()
+withSnapshot rid root observed action = do
   folder <- location rid
   createDirectory folder
   let target = folder </> "source"
@@ -69,7 +68,7 @@ withSnapshot rid root names action = do
     i <- private target
     remember folder i Nothing
     hPutStrLn stderr ("Snapshot " ++ rid ++ " at " ++ target)
-    copySources root target names
+    copySources root target (files observed) (contentDigest observed)
     check
     action target
 
@@ -82,7 +81,22 @@ finalize target success = do
   matches (private target) i
   hash <- scan False target i
   remember folder i (Just hash)
-  when success (void (scan True target i) >> removeFile (folder </> "owner.json"))
+  when success (discard target i hash >> removeFile (folder </> "owner.json"))
+
+-- Detach the public path before the final comparison. A concurrent new
+-- occupant of source is never part of the deletion walk.
+discard :: FilePath -> Identity -> String -> IO ()
+discard target i expected = do
+  let staging = takeDirectory target </> "deleting"
+  matches (private target) i
+  when (target /= staging) (publish target staging)
+  let verify = do
+        matches (private staging) i
+        actual <- scan False staging i
+        ensure (actual == expected) "snapshot changed during cleanup"
+      restore = when (target /= staging) (publish staging target)
+  verify `onException` restore
+  void (scan True staging i)
 
 clean :: [String] -> IO ()
 clean args = do
@@ -90,7 +104,6 @@ clean args = do
   (dry, b) <- W.flag "--dry-run" a
   rid <- case b of [x] -> pure x; _ -> stop 2 "usage: yolo clean --snapshot RUN_ID [--dry-run] [--force]"
   folder <- location rid
-  let target = folder </> "source"
   void (private folder)
   withLock False (folder </> "lock") $ \check -> do
     owner <- readBounded (folder </> "owner.json") >>= either (stop 3) pure . eitherDecodeStrict'
@@ -98,6 +111,8 @@ clean args = do
     ensure (stored == rid) "invalid snapshot ID"
     matches (private folder) =<< W.get owner "folder"
     i <- W.get owner "tree"
+    pending <- exists (folder </> "deleting")
+    let target = folder </> (if pending then "deleting" else "source")
     matches (private target) i
     hash <- scan False target i
     previous <- W.get owner "hash"
@@ -106,5 +121,5 @@ clean args = do
     unless dry $ do
       ensure (force || not changed) "snapshot changed, preserve edits or use --force"
       check
-      void (scan True target i)
+      discard target i hash
       removeFile (folder </> "owner.json")

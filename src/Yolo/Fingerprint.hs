@@ -1,5 +1,7 @@
 module Yolo.Fingerprint where
 
+import Control.Concurrent
+import Control.Exception (SomeException, bracket, throwIO, try)
 import Control.Monad
 import qualified Crypto.Hash.SHA256 as SHA
 import Data.Aeson
@@ -20,7 +22,7 @@ import Yolo.Storage
 import qualified Yolo.Validate as V
 import qualified Yolo.Workspace as W
 
-data View = View {fingerprint :: Maybe String, files :: [FilePath], details :: Value} deriving (Show)
+data View = View {fingerprint :: Maybe String, files :: [FilePath], details :: Value, contentDigest :: String} deriving (Show)
 
 under :: FilePath -> FilePath -> Bool
 under a b = splitDirectories a `isPrefixOf` splitDirectories b
@@ -36,8 +38,8 @@ fileHash p = regular p (const (pure ())) $ \h -> do
   loop SHA.init
 
 -- Never traverse symlink ancestors. Leaf links are represented by their target.
-inspectFile :: FilePath -> FilePath -> IO Value
-inspectFile root rel = do
+inspectFile :: Bool -> FilePath -> FilePath -> IO Value
+inspectFile snapshot root rel = do
   let p = root </> rel
   void (identity (takeDirectory p))
   st <- getSymbolicLinkStatus p
@@ -45,6 +47,7 @@ inspectFile root rel = do
     if isSymbolicLink st
       then do
         link <- readSymbolicLink p
+        when snapshot (ensure (notElem ".." (splitDirectories link)) ("unsafe snapshot link: " ++ rel))
         resolved <- canonicalizePath p
         ensure (isRelative link && under root resolved && safe (makeRelative root resolved)) ("escaping link: " ++ rel)
         pure (sha (E.encodeUtf8 (T.pack link)))
@@ -57,7 +60,10 @@ inspectFile root rel = do
   pure (toJSON (rel, fromIntegral (fileMode st .&. (if isDirectory st then 0o170000 else 0o170777)) :: Int, value))
 
 treeHash :: FilePath -> [FilePath] -> IO String
-treeHash root names = sha . canonical . toJSON <$> mapM (inspectFile root) names
+treeHash = hashInputs False
+
+hashInputs :: Bool -> FilePath -> [FilePath] -> IO String
+hashInputs snapshot root names = sha . canonical . toJSON <$> mapM (inspectFile snapshot root) names
 
 explicit :: FilePath -> (FilePath -> Bool) -> FilePath -> IO [FilePath]
 explicit root skip rel
@@ -76,12 +82,40 @@ explicit root skip rel
 utf :: B.ByteString -> IO String
 utf b = either (const (stop 3 "non UTF-8 Git path")) (pure . T.unpack) (E.decodeUtf8' b)
 
-repoView :: FilePath -> [FilePath] -> (FilePath -> Bool) -> FilePath -> IO (Value, [FilePath], [FilePath])
+-- Join in input order so scheduling cannot change fingerprints or failures.
+inspectRepos :: (a -> IO b) -> [a] -> IO [b]
+inspectRepos _ [] = pure []
+inspectRepos f [x] = (: []) <$> f x
+inspectRepos f xs = do
+  let (batch, rest) = splitAt 4 xs
+      start x = do
+        done <- newEmptyMVar
+        tid <- forkIOWithUnmask $ \unmask -> try (unmask (f x)) >>= putMVar done
+        pure (tid, done)
+      finish (tid, done) = killThread tid >> void (readMVar done)
+      collect [] pending = forM (reverse pending) $ \done ->
+        readMVar done >>= either (throwIO :: SomeException -> IO b) pure
+      collect (x : more) pending = bracket (start x) finish $ \(_, done) ->
+        collect more (done : pending)
+  values <- collect batch []
+  (values ++) <$> inspectRepos f rest
+
+-- Ownership follows the closest managed ancestor.
+ownedBy :: S.Set FilePath -> FilePath -> FilePath -> Bool
+ownedBy roots parent = go . dropTrailingPathSeparator
+ where
+  go p
+    | p == parent = True
+    | S.member p roots = False
+    | takeDirectory p == p = null parent
+    | otherwise = go (takeDirectory p)
+
+repoView :: FilePath -> S.Set FilePath -> (FilePath -> Bool) -> FilePath -> IO (Value, [FilePath])
 repoView root repos skip prefix = do
   let dirPath = root </> prefix
       git args = W.git dirPath (["-c", "core.untrackedCache=false"] ++ args)
       names args = git ("ls-files" : "-z" : args) >>= mapM utf . filter (not . B.null) . C.split '\0'
-      owns p = not (skip p || any (\sub -> sub /= prefix && sub /= "" && (null prefix || under prefix sub) && under sub p) repos)
+      owns p = not (skip p) && ownedBy repos prefix p
       resolve n = if null prefix then n else prefix </> n
   void (identity (dropTrailingPathSeparator dirPath))
   headInfo <- git ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no", "--no-renames"]
@@ -97,7 +131,7 @@ repoView root repos skip prefix = do
       changed = filter owns (map resolve changes)
   ensure (all (\(_, v) -> not ("160000 " `isPrefixOf` v)) entries) "unmanaged submodule"
   let evidence = object ["path" .= prefix, "head" .= oid, "branch" .= branch, "index_sha256" .= sha (canonical (toJSON entries)), "changed_paths" .= sort changed]
-  pure (evidence, map fst entries ++ changed, changed)
+  pure (evidence, map fst entries ++ changed)
 
 observe :: Bool -> Source -> Bool -> IO View
 observe snapshot src unlocked = do
@@ -108,21 +142,12 @@ observe snapshot src unlocked = do
       cfg = takeFileName (configPath src)
   paths <- mapM (flip W.str "path") rows
   let repos = if mode src == Plain then [] else "" : sort paths
-  observations <- mapM (repoView root repos skip) repos
+  observations <- inspectRepos (repoView root (S.fromList repos) skip) repos
   extras <- concat <$> mapM (explicit root skip) inc
-  let allPaths = S.toAscList (S.fromList (cfg : extras ++ concat [xs | (_, xs, _) <- observations]))
-      dirty = S.fromList (cfg : extras ++ concat [xs | (_, _, xs) <- observations])
+  let allPaths = S.toAscList (S.fromList (cfg : extras ++ concat [xs | (_, xs) <- observations]))
   current <- filterM (exists . (root </>)) allPaths
-  forM_ current $ \p -> do
-    void (identity (takeDirectory (root </> p)))
-    st <- getSymbolicLinkStatus (root </> p)
-    when (isSymbolicLink st) $ do
-      void (inspectFile root p)
-      when snapshot $ do
-        link <- readSymbolicLink (root </> p)
-        ensure (notElem ".." (splitDirectories link)) ("unsafe snapshot link: " ++ p)
-  let hashed = filter (flip S.member dirty) current
-  digest <- treeHash root hashed
-  let meta = object ["kind" .= show (mode src), "lockfile" .= lockState, "projects" .= rows, "repositories" .= [o | (o, _, _) <- observations], "include" .= inc, "exclude" .= exc, "content_sha256" .= digest, "missing" .= S.toAscList (S.difference (S.fromList allPaths) (S.fromList current))]
+  -- Git index flags and clean filters can conceal working bytes.
+  digest <- hashInputs snapshot root current
+  let meta = object ["kind" .= show (mode src), "lockfile" .= lockState, "projects" .= rows, "repositories" .= [o | (o, _) <- observations], "include" .= inc, "exclude" .= exc, "content_sha256" .= digest, "missing" .= S.toAscList (S.difference (S.fromList allPaths) (S.fromList current))]
       result = if null inc && mode src == Plain then Nothing else Just (sha (canonical meta))
-  pure (View result current meta)
+  pure (View result current meta digest)

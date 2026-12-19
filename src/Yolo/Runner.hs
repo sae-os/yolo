@@ -103,6 +103,19 @@ rowFor name ms (Result state code signal msg) = object ["name" .= name, "status"
 -- One journal per invocation. Completed rows survive even if a later suite fails.
 data RunContext = RunContext {workDir :: FilePath, label :: String, info :: Object, completed :: String -> IO Object}
 
+-- Never publish a record that history cannot reopen.
+encodeReport :: Int -> Object -> IO (Value, C.ByteString)
+encodeReport limit fields = do
+  let full = Object fields
+      fullBytes = canonical full
+  if C.length fullBytes <= limit
+    then pure (full, fullBytes)
+    else do
+      let compact = Object (K.insert "inventory_omitted" (Bool True) (K.delete "inventory" fields))
+          bytes = canonical compact
+      when (C.length bytes > limit) (stop 4 "report exceeds history size limit")
+      pure (compact, bytes)
+
 runSuites :: Policy -> String -> RunContext -> Bool -> [Object] -> IO ()
 runSuites opts rid context modified selected = do
   root <- history
@@ -119,8 +132,8 @@ runSuites opts rid context modified selected = do
         ms <- elapsed begin
         extra <- if state == "running" then pure K.empty else completed context state
         Object common <- pure $ object ["schema" .= (1 :: Int), "id" .= rid, "workspace" .= label context, "started" .= started, "duration_ms" .= ms, "modified" .= modified, "timeout_seconds" .= deadline opts, "keep_going" .= keepGoing opts, "status" .= (state :: String), "suites" .= (rows :: [Value])]
-        let doc = Object (extra <> info context <> common)
-        atomic (folder </> "report.json") (canonical doc)
+        (doc, bytes) <- encodeReport inputLimit (extra <> info context <> common)
+        atomic (folder </> "report.json") bytes
         pure doc
       finish state rows = do
         Object reportObj <- persist state rows
@@ -268,7 +281,7 @@ runLocal opts args = do
               context = RunContext target root meta compareInputs
           runSuites opts rid context False selected
     if copy
-      then Snapshot.withSnapshot rid root (F.files before) $ \target -> do
+      then Snapshot.withSnapshot rid root before $ \target -> do
         perform target `onException` void (inspectResult (Snapshot.finalize target False))
         void (inspectResult (Snapshot.finalize target True))
       else perform root

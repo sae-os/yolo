@@ -91,12 +91,17 @@ syncDir :: FilePath -> IO ()
 syncDir p = dir p fileSynchronise
 
 atomic :: FilePath -> B.ByteString -> IO ()
-atomic p raw = do
+atomic p raw = atomicWith p (\h -> B.hPut h raw) (pure ())
+
+-- Inject failures without changing the process environment or filling a disk.
+atomicWith :: FilePath -> (Handle -> IO ()) -> IO () -> IO ()
+atomicWith p writeBody beforePublish = do
   let root = takeDirectory p
   bracketOnError (openBinaryTempFile root ".write") (\(q, h) -> hClose h >> removeFile q) $ \(q, h) -> do
-    B.hPut h raw
+    writeBody h
     hFlush h
     bracket (handleToFd h) closeFd fileSynchronise
+    beforePublish
     renameFile q p
     syncDir root
 
@@ -109,10 +114,13 @@ regular p check = bracket acquire hClose
     check fd
     fdToHandle fd
 
+inputLimit :: Int
+inputLimit = 16777217
+
 readBounded :: FilePath -> IO B.ByteString
 readBounded p = regular p (const (pure ())) $ \h -> do
-  b <- B.hGet h 16777218
-  when (B.length b > 16777217) (stop 2 "input too large")
+  b <- B.hGet h (inputLimit + 1)
+  when (B.length b > inputLimit) (stop 2 "input too large")
   pure b
 
 withLock :: Bool -> FilePath -> (IO () -> IO a) -> IO a
