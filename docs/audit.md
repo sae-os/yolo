@@ -58,3 +58,5 @@ startup overhead. Peak KiB comes from Linux wait4 and measures the largest
 resident set, not a sum across processes. Read characters count logical reads
 including subprocesses, pipes and measurement overhead, not physical disk I/O.
 Keep raw samples for comparisons. Avoid CI timing thresholds.
+
+See the [Stage 6 results](stage6.md) for timings and raw samples.
